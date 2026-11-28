@@ -213,8 +213,10 @@ def test_takase_init_stds_and_truncation():
     block = bb.recurrent[0]
     plain = [block.attn.heads[0].query_proj.weight, block.ffn.up.weight, block.ffn.gate.weight, bb.adapter.weight, bb.token_emb.weight]
     for weight in plain:
+        weight = weight.detach()
         assert float(weight.std()) == pytest.approx(std, rel=0.1) and float(weight.abs().max()) <= 3 * std + 1e-6
     for weight in (block.attn.proj.weight, block.ffn.down.weight):
+        weight = weight.detach()
         assert float(weight.std()) == pytest.approx(out_std, rel=0.1) and float(weight.abs().max()) <= 3 * out_std + 1e-7
     assert bb.lm_head.weight is bb.token_emb.weight and bb.embed_scale == pytest.approx(16.0)
     assert all(bool((n.weight == 1).all()) for n in (block.norm_1, block.norm_2, block.norm_3, block.norm_4, bb.norm))
@@ -223,7 +225,7 @@ def test_takase_init_stds_and_truncation():
 def test_the_moe_experts_out_projections_get_the_small_init():
     bb = _model(ffn="moe", mean=8).backbone
     out_std = takase_std(D) / math.sqrt(2 * bb.effective_depth)
-    w2 = torch.cat([e.w2.weight.flatten() for e in bb.recurrent[0].ffn.routed_experts])
+    w2 = torch.cat([e.w2.weight.detach().flatten() for e in bb.recurrent[0].ffn.routed_experts])
     assert float(w2.abs().max()) <= 3 * out_std + 1e-7
 
 

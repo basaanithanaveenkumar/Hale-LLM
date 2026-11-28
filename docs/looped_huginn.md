@@ -10,6 +10,7 @@ Sources:
   `recpre/config_dynamic.py`.
 - Released model: [tomg-group-umd/huginn-0125](https://huggingface.co/tomg-group-umd/huginn-0125),
   `raven_modeling_minimal.py` (`RavenForCausalLM`) and `config.json`.
+- Licence: re-implementation of Apache-2.0 reference code (seal-rg/recurrent-pretraining, huginn-0125); no code copied.
 
 ## The idea in plain words
 
@@ -49,7 +50,7 @@ Training depth: `tau ~ N(log r_bar - sigma^2/2, sigma)`, `r ~ Poisson(e^tau) + 1
 
 | Paper / official code | Ours |
 |---|---|
-| Prelude / core / coda layout, Sec. 3.1; `RecurrentGPT.forward` | `src/hale_llm/nn/looped_huginn/huginn_backbone.py:113` (`encode`) |
+| Prelude / core / coda layout, Sec. 3.1; `RecurrentGPT.forward` | `src/hale_llm/nn/looped_huginn/huginn_backbone.py:115` (`encode`) |
 | Sandwich block `x̂ = n2(x + Attn(n1 x))`, `x = n4(x̂ + MLP(n3 x̂))`, Sec. 3.2; `SandwichBlock.forward` | `src/hale_llm/nn/looped_huginn/sandwich_block.py:65` |
 | Biases on q and k only (`qk_bias: true`, `bias: false`), Sec. 3.2 | `sandwich_block.py:53` (`_set_biases`) |
 | Concatenation adapter `A: R^{2h} -> R^h`, no bias (`injection_type: linear`); `core_block_forward` | `huginn_backbone.py:68`, `huginn_backbone.py:188` (`_core_step`) |
