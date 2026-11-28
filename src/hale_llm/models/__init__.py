@@ -13,3 +13,4 @@ from hale_llm.models import models_looped_ut_act as _looped_ut_act  # noqa: F401
 from hale_llm.models import models_looped_huginn as _looped_huginn  # noqa: F401
 from hale_llm.models import models_looped_ouro as _looped_ouro  # noqa: F401
 from hale_llm.models import models_looped_stars as _looped_stars  # noqa: F401
+from hale_llm.models import models_looped_relaxed as _looped_relaxed  # noqa: F401
