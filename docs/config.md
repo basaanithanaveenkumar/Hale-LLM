@@ -125,6 +125,11 @@ One decoder-only transformer. The blocks are pre-norm: `x + attention(norm(x))`,
 | `ouro_exit_mode` | `q_exit` \| `fixed` | `q_exit` | Ouro: how validation and generation choose each token's exit step. |
 | `ouro_exit_threshold` | float | `1.0` | Ouro: `q` of Q-exit, in [0, 1]; lower exits earlier. |
 | `ouro_exit_step` | int \| `null` | `T_max` | Ouro: the step of the fixed mode, 1-based (1..`T_max`); the official `exit_at_step` is 0-based. |
+| `stars_coef` | float in [0, 1) | `0.1` | STARS variant (`autoregressive_moe_looped_stars`, arXiv 2605.26733): lambda in `(1 - lambda) * next_token + lambda * Jacobian penalty`. `0` turns the penalty off. A value above 0 cannot be combined with `train.lean.compile: true` (no double backward under `torch.compile`; the model refuses to build). See [looped_stars.md](looped_stars.md). |
+| `stars_power_iters` | int | `1` | STARS: power-iteration steps for the probe direction `v` (more = closer to the squared spectral radius). |
+| `stars_start_fraction` | float in [0, 1] | `0.2` | STARS: the penalty is off for this fraction of the training steps (the official code starts it after its 2000 warmup steps of 10000). |
+| `stars_loop_sampling` | `parcae` \| `log_normal` | `parcae` | STARS: training depths from Parcae's `loop_sampling` (per sequence), or STARS' log-normal (one depth per batch). |
+| `stars_log_normal_mu` / `stars_log_normal_sigma` / `stars_loop_min` / `stars_loop_max` | float / float / int / int | `1.7` / `0.4` / `1` / `16` | STARS, `log_normal` only: depth = `round(LogNormal(mu, sigma))` clipped to `[min, max]` (the paper's math setting). |
 | `mtp_offset_remainder` | `balanced` \| `random` | `balanced` | When the global batch `G` (= batch x accum x ranks) is not a multiple of `mtp_depth`, who gets the extra sequences: the least-used offsets (totals stay within 1) or a fresh random subset. |
 | `mtp_loss_reduction` | `sum` \| `mean` \| null | `null` | How the offset (or depth) losses are combined: `sum` = `L_1 + ... + L_N`, `mean` divides by their number. `null` = `sum` for offset-conditioned MTP, `mean` (DeepSeek's `1/D`) for the chained depths. |
 | `mtp_draft_tokens` | int | `1` | Tokens drafted per speculative-decoding round, `1..mtp_depth`, in both modes. Never changes the output, only the speed. |

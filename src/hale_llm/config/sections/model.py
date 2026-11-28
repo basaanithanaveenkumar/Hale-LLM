@@ -134,6 +134,21 @@ class ModelConfig(StrictModel):
     ouro_exit_threshold: float = 1.0  # q of Q-exit, in [0, 1] (HF config early_exit_threshold = 1.0: always the last step)
     ouro_exit_step: int | None = None  # fixed-mode step, 1-BASED 1..T_max (official exit_at_step is 0-based); None = T_max
 
+    # STARS (variant `autoregressive_moe_looped_stars`; Yang et al., "Stabilizing Recurrent Dynamics for Test-Time Scalable
+    # Latent Reasoning in Looped Language Models", arXiv 2605.26733, code github.com/njuyxw/STARS): a Jacobian penalty
+    # ||v^T J||^2 on one extra loop step from the final state, J = d(step)/d(state), v from power iteration. Loss =
+    # (1 - stars_coef) * next_token + stars_coef * penalty (+ MoE balancing), as in the official train.py.
+    stars_coef: float = 0.1  # lambda (official `reg_weight`); 0 turns the penalty off
+    stars_power_iters: int = 1  # power-iteration steps for v (official `spectral_iters`)
+    stars_start_fraction: float = 0.2  # penalty off for the first fraction of training (official: after warmup_steps=2000 of 10000)
+    # Depth sampling in training: "parcae" keeps loop_sampling above (per sequence); "log_normal" is STARS' random loop
+    # sampling: one depth per batch, round(LogNormal(mu, sigma)) clipped to [stars_loop_min, stars_loop_max].
+    stars_loop_sampling: Literal["parcae", "log_normal"] = "parcae"
+    stars_log_normal_mu: float = 1.7  # the paper's math (Ouro) setting; the addition task uses 2.0
+    stars_log_normal_sigma: float = 0.4  # the addition task uses 0.7
+    stars_loop_min: int = 1
+    stars_loop_max: int = 16  # the addition task uses 100
+
     # Offset-conditioned MTP (off by default = the DeepSeek-V3 depths above). With it on, ONE MTP module replaces the `mtp_depth`
     # chained depths, and every training step each sequence gets an offset n in 1..mtp_depth (so `mtp_depth` is the number
     # of offsets, N). At position t the module reads the trunk state h(t), the real token x(t+n) and a learned embedding of n,
@@ -233,6 +248,18 @@ class ModelConfig(StrictModel):
             raise ValueError(f"ouro_exit_threshold={self.ouro_exit_threshold} must be between 0 and 1")
         if self.ouro_exit_step is not None and not 1 <= self.ouro_exit_step <= self.ouro_max_steps:
             raise ValueError(f"ouro_exit_step={self.ouro_exit_step} must be between 1 and ouro_max_steps={self.ouro_max_steps}")
+        if not 0.0 <= self.stars_coef < 1.0:
+            raise ValueError(f"stars_coef={self.stars_coef} must be in [0, 1) (the next-token loss is scaled by 1 - stars_coef)")
+        if self.stars_power_iters < 1:
+            raise ValueError(f"stars_power_iters={self.stars_power_iters} must be at least 1")
+        if not 0.0 <= self.stars_start_fraction <= 1.0:
+            raise ValueError(f"stars_start_fraction={self.stars_start_fraction} must be between 0 and 1")
+        if self.stars_log_normal_sigma <= 0:
+            raise ValueError(f"stars_log_normal_sigma={self.stars_log_normal_sigma} must be positive")
+        if not 1 <= self.stars_loop_min <= self.stars_loop_max:
+            raise ValueError(
+                f"need 1 <= stars_loop_min={self.stars_loop_min} <= stars_loop_max={self.stars_loop_max}"
+            )
         if self.mtp_depth < 1:
             raise ValueError(f"mtp_depth={self.mtp_depth} must be at least 1")
         if self.mtp_loss_weight < 0 or (self.mtp_loss_weight_final is not None and self.mtp_loss_weight_final < 0):
