@@ -121,6 +121,19 @@ class ModelConfig(StrictModel):
     huginn_eval_state: Literal["fixed", "random"] = "fixed"  # s_0 at evaluation: a fixed seeded table, or fresh noise
     huginn_state_seed: int = 0  # seed of the fixed evaluation state
 
+    # Ouro looped LM with a learned exit (variant `autoregressive_moe_ouro`; Zhu et al. 2025, "Scaling Latent Reasoning via
+    # Looped Language Models", arXiv 2510.25741, and HF ByteDance/Ouro-1.4B modeling_ouro.py). The WHOLE stack of n_layers
+    # sandwich-norm blocks is run ouro_max_steps times; after every step an exit gate gives lambda_t = sigmoid(w.h_t + b).
+    ouro_max_steps: int = 4  # T_max: recurrent steps (Ouro-1.4B / 2.6B: total_ut_steps = 4)
+    ouro_entropy_beta: float = 0.1  # beta of the Stage I objective sum_t p(t) L_t - beta H(p) (paper: 0.1 in Stage 1a, then 0.05)
+    ouro_stage: Literal[1, 2] = 1  # 1 = LM + gate with the entropy-regularised loss; 2 = frozen LM, gate-only adaptive loss
+    ouro_gate_slope: float = 50.0  # Stage II: k in w = sigmoid(k (I - gamma))
+    ouro_gate_threshold: float = 0.005  # Stage II: gamma in w = sigmoid(k (I - gamma))
+    ouro_stage2_init_checkpoint: str | None = None  # Stage II: a Stage I checkpoint to load the weights from (not in the paper)
+    ouro_exit_mode: Literal["q_exit", "fixed"] = "q_exit"  # evaluation / generation: Q-exit on the CDF, or a fixed step
+    ouro_exit_threshold: float = 1.0  # q of Q-exit, in [0, 1] (HF config early_exit_threshold = 1.0: always the last step)
+    ouro_exit_step: int | None = None  # fixed-mode step, 1-BASED 1..T_max (official exit_at_step is 0-based); None = T_max
+
     # Offset-conditioned MTP (off by default = the DeepSeek-V3 depths above). With it on, ONE MTP module replaces the `mtp_depth`
     # chained depths, and every training step each sequence gets an offset n in 1..mtp_depth (so `mtp_depth` is the number
     # of offsets, N). At position t the module reads the trunk state h(t), the real token x(t+n) and a learned embedding of n,
@@ -208,6 +221,18 @@ class ModelConfig(StrictModel):
             raise ValueError(f"huginn_embed_scale={self.huginn_embed_scale} must be positive")
         if self.huginn_state_std is not None and self.huginn_state_std < 0:
             raise ValueError(f"huginn_state_std={self.huginn_state_std} cannot be negative")
+        if self.ouro_max_steps < 1:
+            raise ValueError(f"ouro_max_steps={self.ouro_max_steps} must be at least 1")
+        if self.ouro_stage == 2 and self.ouro_max_steps < 2:
+            raise ValueError("ouro_stage=2 trains on the loss change between steps, so it needs ouro_max_steps >= 2")
+        if self.ouro_entropy_beta < 0:
+            raise ValueError(f"ouro_entropy_beta={self.ouro_entropy_beta} cannot be negative")
+        if self.ouro_gate_slope <= 0:
+            raise ValueError(f"ouro_gate_slope={self.ouro_gate_slope} must be positive")
+        if not 0.0 <= self.ouro_exit_threshold <= 1.0:
+            raise ValueError(f"ouro_exit_threshold={self.ouro_exit_threshold} must be between 0 and 1")
+        if self.ouro_exit_step is not None and not 1 <= self.ouro_exit_step <= self.ouro_max_steps:
+            raise ValueError(f"ouro_exit_step={self.ouro_exit_step} must be between 1 and ouro_max_steps={self.ouro_max_steps}")
         if self.mtp_depth < 1:
             raise ValueError(f"mtp_depth={self.mtp_depth} must be at least 1")
         if self.mtp_loss_weight < 0 or (self.mtp_loss_weight_final is not None and self.mtp_loss_weight_final < 0):

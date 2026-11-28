@@ -117,6 +117,14 @@ One decoder-only transformer. The blocks are pre-norm: `x + attention(norm(x))`,
 | `huginn_qk_bias` | bool | `true` | Huginn: learnable query / key biases (no other biases). |
 | `huginn_embed_scale` / `huginn_state_std` | float \| null | `sqrt(d)` / `sqrt(2/(5d)) * scale` | Huginn: embedding scale `gamma`, and the std of the random initial state. |
 | `huginn_eval_state` / `huginn_state_seed` | `fixed` \| `random` / int | `fixed` / `0` | Huginn: initial state at evaluation (a fixed seeded table, or fresh noise as in the official code), and its seed. |
+| `ouro_max_steps` | int | `4` | Ouro (`autoregressive_moe_ouro`, [docs/looped_ouro.md](looped_ouro.md)): `T_max`, how many times the whole stack is run. |
+| `ouro_entropy_beta` | float | `0.1` | Ouro: `beta` of the Stage I loss `sum_t p(t) L_t - beta H(p)`. |
+| `ouro_stage` | `1` \| `2` | `1` | Ouro: 1 = LM and exit gate together; 2 = frozen LM, gate-only adaptive exit loss. |
+| `ouro_gate_slope` / `ouro_gate_threshold` | float / float | `50.0` / `0.005` | Ouro Stage II: `k` and `gamma` in the label `w = sigmoid(k (I - gamma))`. |
+| `ouro_stage2_init_checkpoint` | path \| `null` | `null` | Ouro Stage II: the Stage I checkpoint to load before freezing the LM. |
+| `ouro_exit_mode` | `q_exit` \| `fixed` | `q_exit` | Ouro: how validation and generation choose each token's exit step. |
+| `ouro_exit_threshold` | float | `1.0` | Ouro: `q` of Q-exit, in [0, 1]; lower exits earlier. |
+| `ouro_exit_step` | int \| `null` | `T_max` | Ouro: the step of the fixed mode, 1-based (1..`T_max`); the official `exit_at_step` is 0-based. |
 | `mtp_offset_remainder` | `balanced` \| `random` | `balanced` | When the global batch `G` (= batch x accum x ranks) is not a multiple of `mtp_depth`, who gets the extra sequences: the least-used offsets (totals stay within 1) or a fresh random subset. |
 | `mtp_loss_reduction` | `sum` \| `mean` \| null | `null` | How the offset (or depth) losses are combined: `sum` = `L_1 + ... + L_N`, `mean` divides by their number. `null` = `sum` for offset-conditioned MTP, `mean` (DeepSeek's `1/D`) for the chained depths. |
 | `mtp_draft_tokens` | int | `1` | Tokens drafted per speculative-decoding round, `1..mtp_depth`, in both modes. Never changes the output, only the speed. |

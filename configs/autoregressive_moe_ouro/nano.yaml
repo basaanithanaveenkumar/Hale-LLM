@@ -1,0 +1,26 @@
+# Ouro looped language model with a learned exit (docs/looped_ouro.md; Zhu et al. 2025, arXiv 2510.25741), on the nano model.
+# The WHOLE stack of 8 sandwich-norm blocks is run ouro_max_steps = 4 times (effective depth 32 for the parameters of 8);
+# after every step an exit gate gives the probability of stopping there, and the loss weighs every step's next-token
+# loss by that exit distribution, minus beta times its entropy.
+inherits: ../autoregressive_moe/nano.yaml
+variant: autoregressive_moe_ouro
+
+model:
+  ffn_type: moe                   # moe (default here) | mlp: the paper-faithful dense SwiGLU version (set ffn_activation: swiglu)
+  # ffn_activation: swiglu        # used by ffn_type: mlp; Ouro's FFN is SwiGLU
+  norm_type: rms                  # Ouro uses RMSNorm (before AND after each sub-layer: sandwich norm)
+  tie_embeddings: false           # Ouro does not tie the embedding and the LM head
+  ouro_max_steps: 4               # T_max: recurrent steps (Ouro-1.4B / 2.6B use 4)
+  ouro_entropy_beta: 0.1          # beta: 0.1 in the paper's from-scratch Stage 1a, 0.05 in its later stages
+  ouro_stage: 1                   # 1: LM + gate, entropy-regularised loss | 2: frozen LM, gate-only adaptive exit loss
+  # ouro_gate_slope: 50.0         # Stage II: k in w = sigmoid(k (I - gamma))
+  # ouro_gate_threshold: 0.005    # Stage II: gamma
+  # ouro_stage2_init_checkpoint: null   # Stage II: path of the Stage I checkpoint (e.g. .../checkpoints/last.pt)
+  ouro_exit_mode: q_exit          # q_exit | fixed: how validation and generation choose the exit step
+  ouro_exit_threshold: 1.0        # q of Q-exit (the released config uses 1.0 = always the last step); try 0.5 to exit early
+  # ouro_exit_step: null          # fixed mode: exit at this step, 1-based (1..T_max; the official exit_at_step k is 0-based = our k + 1); null = T_max
+
+experiment:
+  enabled: true
+  root: data/experiments
+  name: autoregressive_moe_ouro_nano
