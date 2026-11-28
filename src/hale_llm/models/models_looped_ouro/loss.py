@@ -46,10 +46,17 @@ def ouro_loss(model, batch: dict) -> torch.Tensor:
             loss = loss + mcfg.moe_aux_loss_coef * backbone.moe_balance_loss
         return loss
 
-    # Stage II: the LM is frozen and detached (run without a graph); only the gate sees a gradient.
-    with torch.no_grad():
-        states, _ = backbone.run_steps(*args)  # T x [B, S, D]
-        step_nll = _step_nll(model, states, targets)  # [T, B, S - 1]
+    # Stage II: the LM is frozen and detached (run without a graph); only the gate sees a gradient. It also runs in
+    # eval mode, so dropout and the MoE router noise are off and the improvement labels I_t are those of the frozen
+    # model itself (the paper does not say; a "frozen" LM whose outputs change from call to call would make noisy labels).
+    was_training = backbone.training
+    backbone.eval()
+    try:
+        with torch.no_grad():
+            states, _ = backbone.run_steps(*args)  # T x [B, S, D]
+            step_nll = _step_nll(model, states, targets)  # [T, B, S - 1]
+    finally:
+        backbone.train(was_training)
     gate_logits = torch.stack([backbone.gate(state) for state in states])  # [T, B, S], with gradient to the gate only
     return stage_two_gate_loss(step_nll, gate_logits[:, :, :-1], valid, mcfg.ouro_gate_slope, mcfg.ouro_gate_threshold)
 

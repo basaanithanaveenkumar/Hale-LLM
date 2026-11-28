@@ -1,4 +1,8 @@
-"""Ouro: the whole transformer stack looped T_max times, with a learned exit gate (arXiv 2510.25741)."""
+"""Ouro: the whole transformer stack looped T_max times, with a learned exit gate (arXiv 2510.25741).
+
+Reimplemented from the paper and from the official HF ``ByteDance/Ouro-1.4B`` ``modeling_ouro.py`` (Apache-2.0); no
+code was copied from it.
+"""
 
 from __future__ import annotations
 
@@ -47,7 +51,9 @@ class OuroLM(nn.Module):
             path = Path(checkpoint)
             if not path.is_file():
                 raise FileNotFoundError(f"ouro_stage2_init_checkpoint={checkpoint} does not exist")
-            state = torch.load(path, map_location="cpu", weights_only=False)
+            # The trainer's last.pt holds tensors, numbers, strings and cfg.model_dump() (plain dicts): a safe
+            # tensors-only load is enough (tested against a real trainer checkpoint).
+            state = torch.load(path, map_location="cpu", weights_only=True)
             self.load_state_dict(state.get("model_state_dict", state))
             logger.info("Ouro Stage II: loaded the Stage I weights from {}", path)
         else:

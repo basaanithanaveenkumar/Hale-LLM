@@ -101,7 +101,7 @@ One decoder-only transformer. The blocks are pre-norm: `x + attention(norm(x))`,
 | `ouro_stage2_init_checkpoint` | path \| `null` | `null` | Ouro Stage II: the Stage I checkpoint to load before freezing the LM. |
 | `ouro_exit_mode` | `q_exit` \| `fixed` | `q_exit` | Ouro: how validation and generation choose each token's exit step. |
 | `ouro_exit_threshold` | float | `1.0` | Ouro: `q` of Q-exit, in [0, 1]; lower exits earlier. |
-| `ouro_exit_step` | int \| `null` | `T_max` | Ouro: the step of the fixed mode (1..`T_max`). |
+| `ouro_exit_step` | int \| `null` | `T_max` | Ouro: the step of the fixed mode, 1-based (1..`T_max`); the official `exit_at_step` is 0-based. |
 | `mtp_offset_remainder` | `balanced` \| `random` | `balanced` | When the global batch `G` (= batch x accum x ranks) is not a multiple of `mtp_depth`, who gets the extra sequences: the least-used offsets (totals stay within 1) or a fresh random subset. |
 | `mtp_loss_reduction` | `sum` \| `mean` \| null | `null` | How the offset (or depth) losses are combined: `sum` = `L_1 + ... + L_N`, `mean` divides by their number. `null` = `sum` for offset-conditioned MTP, `mean` (DeepSeek's `1/D`) for the chained depths. |
 | `mtp_draft_tokens` | int | `1` | Tokens drafted per speculative-decoding round, `1..mtp_depth`, in both modes. Never changes the output, only the speed. |

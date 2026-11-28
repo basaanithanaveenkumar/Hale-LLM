@@ -23,7 +23,7 @@ def _masked_mean(values: torch.Tensor, valid: torch.Tensor) -> torch.Tensor:
 def stage_one_objective(
     step_nll: torch.Tensor, gate_logits: torch.Tensor, valid: torch.Tensor, beta: float
 ) -> torch.Tensor:
-    """Eq. 4: ``sum_t p(t | x) L^(t) - beta H(p(. | x))`` per token, averaged over the valid tokens.
+    """Eq. 4 in arXiv v2 (Eq. 3 in v1): ``sum_t p(t | x) L^(t) - beta H(p(. | x))`` per token, averaged over the valid tokens.
 
     With the uniform prior ``pi_t = 1 / T_max`` this equals the negative ELBO ``sum_t p L_t + beta KL(p || pi)`` minus
     the constant ``beta log T_max`` (paper Sec. 3.3), so the gradients are those of the KL form.
@@ -41,7 +41,7 @@ def stage_one_objective(
 def stage_two_gate_loss(
     step_nll: torch.Tensor, gate_logits: torch.Tensor, valid: torch.Tensor, slope: float, threshold: float
 ) -> torch.Tensor:
-    """Eq. 5-6: the adaptive exit loss that trains the gate on the realised loss improvement.
+    """Eq. 5-6 in arXiv v2 (Eq. 4-5 in v1): the adaptive exit loss that trains the gate on the realised loss improvement.
 
         I_t = max(0, L_{t-1} - L_t)                      detached per-token improvement from step t-1 to t (t >= 2)
         w_t = sigmoid(k (I_t - gamma))                   ideal continuation probability (k = slope, gamma = threshold)
@@ -57,7 +57,7 @@ def stage_two_gate_loss(
     improvement = (nll[:-1] - nll[1:]).clamp_min(0.0)  # I_t for t = 2..T, [T - 1, B, N]
     target_continue = torch.sigmoid(slope * (improvement - threshold))  # w_t, [T - 1, B, N]
     # 2. Binary cross-entropy between the predicted continuation 1 - lambda_t and w_t (log-sigmoid form, stable).
-    logits = gate_logits[1:]  # g_t for t = 2..T, [T - 1, B, N]
+    logits = gate_logits[1:].float()  # g_t for t = 2..T, [T - 1, B, N]
     bce = -(target_continue * F.logsigmoid(-logits) + (1.0 - target_continue) * F.logsigmoid(logits))  # [T - 1, B, N]
     # 3. Mean over tokens per step, then the paper's (1 / T_max) sum over t = 2..T_max.
     return _masked_mean(bce, valid).sum() / total_steps

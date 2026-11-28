@@ -13,6 +13,8 @@ class ExitGate(nn.Module):
     (with a bias), applied to the *normed* output of every recurrent step, the same weights at every step. The module
     returns the logit, not the probability, so the losses can use ``logsigmoid`` (exact and stable in both tails).
     The module is named ``gate`` in the backbone so the optimizer keeps it on AdamW, like the MoE routers.
+    The logits are returned in float32: under bf16 autocast the linear layer outputs bf16, and the exit distribution
+    (log-sigmoid, cumulative sums, the CDF compared with ``q``) needs full precision to sum to 1.
     """
 
     def __init__(self, d_model: int) -> None:
@@ -21,4 +23,4 @@ class ExitGate(nn.Module):
 
     def forward(self, hidden: torch.Tensor) -> torch.Tensor:
         """``[..., D]`` hidden states to ``[...]`` gate logits."""
-        return self.proj(hidden).squeeze(-1)  # [...]
+        return self.proj(hidden).squeeze(-1).float()  # [...], float32 even under autocast

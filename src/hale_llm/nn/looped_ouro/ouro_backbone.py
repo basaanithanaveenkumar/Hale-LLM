@@ -1,4 +1,8 @@
-"""A decoder-only transformer whose whole stack is looped, with a learned exit gate (Ouro, arXiv 2510.25741)."""
+"""A decoder-only transformer whose whole stack is looped, with a learned exit gate (Ouro, arXiv 2510.25741).
+
+Reimplemented from the paper and from the official HF ``ByteDance/Ouro-1.4B`` ``modeling_ouro.py`` (Apache-2.0); no
+code was copied from it.
+"""
 
 from __future__ import annotations
 
@@ -50,7 +54,8 @@ class OuroBackbone(nn.Module):
         self.max_steps = cfg.ouro_max_steps
         self.exit_mode = cfg.ouro_exit_mode
         self.exit_threshold = cfg.ouro_exit_threshold
-        self.exit_step = cfg.ouro_exit_step or cfg.ouro_max_steps
+        # 1-based (1..T_max); the official ``exit_at_step`` argument is 0-based (0..T_max - 1).
+        self.exit_step = cfg.ouro_max_steps if cfg.ouro_exit_step is None else cfg.ouro_exit_step
 
         # 1. Positions and the token embedding (RoPE by default, as in Ouro).
         self.positional = build_positional_encoding(
@@ -147,7 +152,8 @@ class OuroBackbone(nn.Module):
     ) -> torch.Tensor:
         """``token_ids`` ``[B, S]`` to the logits ``[B, S, V]`` of the step each token exits at.
 
-        ``fixed``: every token exits at ``exit_step`` (only that many steps are run). ``q_exit``: all ``T_max`` steps are
+        ``fixed``: every token exits at ``exit_step``, 1-based (only that many steps are run; the official
+        ``exit_at_step`` is 0-based, so its ``exit_at_step = k`` is our ``exit_step = k + 1``). ``q_exit``: all ``T_max`` steps are
         run and each token takes the hidden state of its first step with ``CDF >= q`` (as the official code does for a
         whole sequence; per-token exits cannot skip work here because later tokens attend to every step's states).
         """
@@ -155,7 +161,8 @@ class OuroBackbone(nn.Module):
         if mode not in EXIT_MODES:
             raise ValueError(f"exit_mode={mode!r} must be one of {EXIT_MODES}")
         if mode == "fixed":
-            states, _ = self.run_steps(token_ids, attention_mask, document_ids, exit_step or self.exit_step)
+            step = self.exit_step if exit_step is None else exit_step  # 1-based; 0 is rejected, not "unset"
+            states, _ = self.run_steps(token_ids, attention_mask, document_ids, step)
             return self.step_logits(states[-1])  # [B, S, V]
 
         # Q-exit: choose a step per token, then gather that step's state.
@@ -187,7 +194,8 @@ class OuroBackbone(nn.Module):
         if mode not in EXIT_MODES:
             raise ValueError(f"exit_mode={mode!r} must be one of {EXIT_MODES}")
         threshold = self.exit_threshold if exit_threshold is None else exit_threshold
-        steps = self._check_steps(exit_step or self.exit_step) if mode == "fixed" else self.max_steps
+        fixed_step = self.exit_step if exit_step is None else exit_step  # 1-based
+        steps = self._check_steps(fixed_step) if mode == "fixed" else self.max_steps
         hidden, mask_args = self._embed(token_ids, attention_mask, None)  # [B, S, D]
         B = token_ids.size(0)
         chosen = hidden.new_zeros(B, hidden.size(-1))  # [B, D]

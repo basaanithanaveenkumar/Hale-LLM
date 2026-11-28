@@ -76,7 +76,7 @@ class ModelConfig(StrictModel):
     ouro_stage2_init_checkpoint: str | None = None  # Stage II: a Stage I checkpoint to load the weights from (not in the paper)
     ouro_exit_mode: Literal["q_exit", "fixed"] = "q_exit"  # evaluation / generation: Q-exit on the CDF, or a fixed step
     ouro_exit_threshold: float = 1.0  # q of Q-exit, in [0, 1] (HF config early_exit_threshold = 1.0: always the last step)
-    ouro_exit_step: int | None = None  # the step of the fixed mode, 1..T_max; None = T_max
+    ouro_exit_step: int | None = None  # fixed-mode step, 1-BASED 1..T_max (official exit_at_step is 0-based); None = T_max
 
     # Offset-conditioned MTP (off by default = the DeepSeek-V3 depths above). With it on, ONE MTP module replaces the `mtp_depth`
     # chained depths, and every training step each sequence gets an offset n in 1..mtp_depth (so `mtp_depth` is the number

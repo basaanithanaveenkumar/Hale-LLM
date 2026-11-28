@@ -1,4 +1,7 @@
-"""The exit distribution p(t), its CDF and the Q-exit rule of Ouro (paper Sec. 3.2, Eq. 3).
+"""The exit distribution p(t), its CDF and the Q-exit rule of Ouro (paper Sec. 3.2: Eq. 3 in arXiv v2, unnumbered in v1).
+
+Every function casts the gate logits to float32 first, so the distribution sums to 1 and the CDF is compared with ``q``
+in full precision even when the caller runs under bf16 / fp16 autocast.
 
 All functions take the gate logits of every step stacked on the FIRST axis, ``[T, ...]``, so one call works for
 ``[T, B, S]`` (training, every position) and ``[T, B]`` (generation, last position only).
@@ -19,13 +22,14 @@ import torch.nn.functional as F
 
 def _log_survival_before(gate_logits: torch.Tensor) -> torch.Tensor:
     """``log S_{t-1}`` for every step ``t`` ``[T, ...]`` (an exclusive cumulative sum of ``log(1 - lambda_j)``)."""
-    log_continue = F.logsigmoid(-gate_logits)  # log(1 - lambda_t), [T, ...]
+    log_continue = F.logsigmoid(-gate_logits.float())  # log(1 - lambda_t), [T, ...]
     inclusive = torch.cumsum(log_continue, dim=0)  # log S_t, [T, ...]
     return torch.cat([torch.zeros_like(inclusive[:1]), inclusive[:-1]], dim=0)  # log S_{t-1}, [T, ...]
 
 
 def exit_log_probs(gate_logits: torch.Tensor) -> torch.Tensor:
     """``log p(t)`` ``[T, ...]``, exact in log space (the official code builds ``p`` by products in linear space)."""
+    gate_logits = gate_logits.float()  # full precision, also under autocast
     log_exit = F.logsigmoid(gate_logits)  # log lambda_t, [T, ...]
     log_before = _log_survival_before(gate_logits)  # log S_{t-1}, [T, ...]
     # 1. Steps 1 .. T_max - 1: exit now, having survived every earlier step.
@@ -45,7 +49,7 @@ def exit_cdf(gate_logits: torch.Tensor) -> torch.Tensor:
     The paper's closed form. The official code takes ``cumsum(p)`` instead, which is the same number up to rounding but
     may end a hair below 1 (it then falls back to the last step); here the last value is 1 by construction.
     """
-    log_survival = torch.cumsum(F.logsigmoid(-gate_logits), dim=0)  # log S_n, [T, ...]
+    log_survival = torch.cumsum(F.logsigmoid(-gate_logits.float()), dim=0)  # log S_n, [T, ...] in float32
     cdf = -torch.expm1(log_survival)  # 1 - S_n, [T, ...]
     return torch.cat([cdf[:-1], torch.ones_like(cdf[-1:])], dim=0)  # [T, ...]
 

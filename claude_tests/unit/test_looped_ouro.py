@@ -85,6 +85,21 @@ def test_the_exit_distribution_sums_to_one_and_equals_the_official_construction(
     assert bool((p >= 0).all())
 
 
+def test_under_bf16_autocast_the_exit_distribution_is_float32_and_sums_to_one():
+    model = _model(q=0.7).eval()
+    _spread_gate(model)
+    with torch.no_grad(), torch.autocast("cpu", dtype=torch.bfloat16):
+        _, gates = model.backbone.run_steps(_ids())
+        p, cdf = exit_probs(gates), exit_cdf(gates)
+    assert gates.dtype == p.dtype == cdf.dtype == torch.float32
+    assert torch.allclose(p.sum(0), torch.ones_like(p[0]), atol=1e-6)
+    assert torch.equal(cdf[-1], torch.ones_like(cdf[-1]))
+    # Also for bf16 logits handed in directly: the functions cast them first.
+    g = (torch.randn(4, 3, 5) * 3).to(torch.bfloat16)
+    assert exit_probs(g).dtype == torch.float32 and torch.allclose(exit_probs(g).sum(0), torch.ones(3, 5), atol=1e-6)
+    assert torch.equal(exit_cdf(g)[-1], torch.ones(3, 5))
+
+
 def test_the_log_exit_probabilities_stay_finite_for_saturated_gates():
     g = torch.tensor([[60.0], [-60.0], [60.0]])  # lambda = 1 - 1e-26, 1e-26, ...
     log_p = exit_log_probs(g)
@@ -233,6 +248,25 @@ def test_stage_two_loads_a_stage_one_checkpoint_and_training_changes_only_the_ga
     assert changed == {"backbone.gate.proj.weight", "backbone.gate.proj.bias"}
 
 
+def test_stage_two_runs_the_frozen_lm_in_eval_mode_so_its_losses_are_deterministic():
+    """Dropout and the noisy MoE router stay off in the frozen LM: two calls give the same labels and the same loss."""
+    cfg = _cfg(stage=2, ffn="moe")
+    cfg.model.moe_router, cfg.model.dropout = "noisy_topk", 0.2
+    torch.manual_seed(0)
+    model = get_variant(VARIANT)(vocab_size=VOCAB, cfg=cfg).train()
+    batch = _batch(_ids())
+    first, second = get_loss(VARIANT)(model, batch), get_loss(VARIANT)(model, batch)
+    assert torch.equal(first.detach(), second.detach()) and model.training and model.backbone.training
+    # The same per-step losses as an explicit eval-mode run.
+    model.eval()
+    states, _ = model.backbone.run_steps(batch["input_ids"])
+    targets = batch["labels"][:, :-1]
+    nll = torch.stack([F.cross_entropy(model.backbone.lm_head(h)[:, :-1].transpose(1, 2), targets, reduction="none") for h in states])
+    gates = torch.stack([model.backbone.gate(h) for h in states])
+    want = stage_two_gate_loss(nll, gates[:, :, :-1], targets != -100, 50.0, 0.005)
+    assert torch.allclose(first.detach(), want.detach(), atol=1e-6)
+
+
 def test_stage_two_with_a_missing_checkpoint_is_refused(tmp_path):
     cfg = _cfg(stage=2)
     cfg.model.ouro_stage2_init_checkpoint = str(tmp_path / "nope.pt")
@@ -315,6 +349,14 @@ def test_fixed_mode_runs_only_that_many_steps_and_returns_that_steps_logits(exit
     model.backbone._step = original
     ref_states, _ = _reference_steps(model, ids)
     assert torch.allclose(got, model.backbone.lm_head(ref_states[exit_step - 1]), atol=1e-5)
+
+
+def test_an_exit_step_of_zero_is_rejected_not_treated_as_unset():
+    model = _model(mode="fixed").eval()
+    with pytest.raises(ValueError, match="num_steps=0"):
+        model.backbone(_ids(), exit_mode="fixed", exit_step=0)
+    with pytest.raises(ValueError, match="num_steps=0"):
+        model.backbone.next_token_logits(_ids(), exit_mode="fixed", exit_step=0)
 
 
 def test_the_batch_can_override_the_exit_step():
@@ -468,11 +510,11 @@ def test_the_moe_balancing_loss_is_zero_in_eval_and_without_gradient_and_in_the_
     batch = _batch(_ids())
     torch.manual_seed(0)
     with_aux = get_loss(VARIANT)(model, batch)
-    balance = model.backbone.moe_balance_loss
+    balance = model.backbone.moe_balance_loss.detach()
     model.cfg.model.moe_aux_loss_coef = 0.0
     torch.manual_seed(0)
     without = get_loss(VARIANT)(model, batch)
-    assert float(balance) > 0 and torch.allclose(with_aux - without, 0.01 * balance, atol=1e-5)
+    assert float(balance) > 0 and torch.allclose((with_aux - without).detach(), 0.01 * balance, atol=1e-5)
 
 
 # ----------------------------------------------------------------------------- registry and config
@@ -536,7 +578,7 @@ def test_a_few_training_steps_on_a_fixed_batch_lower_the_loss_and_every_part_get
             names = {n.split(".")[1] for n, p in model.named_parameters() if p.grad is not None and bool((p.grad != 0).any())}
             assert {"token_emb", "layers", "norm", "gate", "lm_head"} <= names
         optimizer.step()
-        losses.append(float(loss))
+        losses.append(float(loss.detach()))
     assert all(math.isfinite(x) for x in losses) and losses[-1] < 0.8 * losses[0]
 
 
@@ -557,3 +599,8 @@ def test_the_real_trainer_trains_the_ouro_model_and_the_checkpoint_loads_back(ti
     state = torch.load(cfg.train.checkpoint_path, weights_only=False)["model_state_dict"]
     fresh = get_variant(VARIANT)(vocab_size=state["backbone.token_emb.weight"].size(0), cfg=cfg)
     fresh.load_state_dict(state)  # strict
+    # The real checkpoint initialises Stage II through a tensors-only (weights_only=True) load.
+    stage_two = cfg.model_copy(deep=True)
+    stage_two.model.ouro_stage, stage_two.model.ouro_stage2_init_checkpoint = 2, cfg.train.checkpoint_path
+    gate_only = get_variant(VARIANT)(vocab_size=state["backbone.token_emb.weight"].size(0), cfg=stage_two)
+    assert all(torch.equal(v.cpu(), state[k].cpu()) for k, v in gate_only.state_dict().items())
