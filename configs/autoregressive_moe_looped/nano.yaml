@@ -15,7 +15,7 @@ model:
   # loop_mean_backprop: 4         # mu_bwd: only the last loops get a gradient (default ceil(mu_rec / 2) = 4)
   loop_sampling: poisson          # poisson | fixed
   # loop_eval_recurrence: 8       # loops at validation / generation (default mu_rec); try 4, 8, 16 to see the saturation
-  loop_decay_init: 0.5            # starting value of A_bar (the paper does not give one; the official code uses sqrt(1/5) = 0.447)
+  loop_decay_init: 0.4472135954999579  # starting value of A_bar: sqrt(1/5), the official code's ssm_decay (the paper gives none)
   # loop_state_std: null          # std of the random initial state h_0 (null = sqrt(2 / (5 d_model)), "like-init")
   # loop_state_seed: 0            # seed of the fixed h_0 used at validation and generation
   loop_init: scaled_zero          # scaled_zero (paper, Table 18) | small_init (N(0, 2/(5d)) everywhere) | effective_depth

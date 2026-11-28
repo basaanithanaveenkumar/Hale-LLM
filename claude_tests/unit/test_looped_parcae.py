@@ -18,7 +18,7 @@ from hale_llm.registry import get_loss, get_variant
 VOCAB, S, D = 40, 12, 32
 
 
-def _cfg(prelude=1, recurrent=2, coda=1, mean=4, backprop=None, sampling="fixed", ffn="mlp", decay=0.5, init="small_init"):
+def _cfg(prelude=1, recurrent=2, coda=1, mean=4, backprop=None, sampling="fixed", ffn="mlp", decay=math.sqrt(0.2), init="small_init"):
     # small_init by default: the default scaled_zero starts every block as the identity (zero residual outputs), which
     # would make the reference, mask and causality checks below pass without the blocks doing anything.
     cfg = load_config("configs/autoregressive_moe_looped/nano.yaml")
@@ -590,7 +590,7 @@ def _pooled_std(weights) -> float:
 def _check_injection_untouched(model):
     bb = model.backbone
     assert torch.equal(bb.injection.input_matrix, torch.eye(D)) and torch.equal(bb.readout, torch.eye(D))
-    assert torch.allclose(bb.injection.state_decay(), torch.full((D,), 0.5), atol=1e-6)
+    assert torch.allclose(bb.injection.state_decay(), torch.full((D,), model.cfg.model.loop_decay_init), atol=1e-6)
 
 
 @pytest.mark.parametrize("ffn", ["mlp", "moe"])
@@ -622,6 +622,12 @@ def test_effective_depth_init_scales_the_residual_outputs_by_the_looped_depth():
     assert _pooled_std(_residual_weights(model)) == pytest.approx(0.02 / math.sqrt(2 * effective_depth), rel=0.05)
     assert _pooled_std(_other_weights(model)) == pytest.approx(0.02, rel=0.05)
     _check_injection_untouched(model)
+
+
+def test_the_decay_starts_at_the_official_ssm_decay_sqrt_one_fifth():
+    assert ModelConfig().loop_decay_init == pytest.approx(math.sqrt(1 / 5))
+    assert load_config("configs/autoregressive_moe_looped/nano.yaml").model.loop_decay_init == pytest.approx(math.sqrt(1 / 5))
+    assert float(StableInjection(4).spectral_radius()) == pytest.approx(math.sqrt(1 / 5), abs=1e-6)
 
 
 def test_scaled_zero_is_the_default_and_nano_sets_it_and_a_bad_mode_is_refused():

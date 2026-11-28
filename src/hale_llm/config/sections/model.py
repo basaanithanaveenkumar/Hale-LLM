@@ -61,7 +61,8 @@ class ModelConfig(StrictModel):
     loop_mean_backprop: int | None = None  # mu_bwd: loops that get a gradient; None = ceil(mu_rec / 2) as in the paper
     loop_sampling: Literal["poisson", "fixed"] = "poisson"  # how the number of loops is drawn per sequence
     loop_eval_recurrence: int | None = None  # loops at validation and generation; None = loop_mean_recurrence
-    loop_decay_init: float = 0.5  # initial A_bar (the state's decay per loop), in (0, 1); the paper does not give one
+    # initial A_bar (the state's decay per loop), in (0, 1); the paper gives none, this is the official code's ssm_decay sqrt(1/5)
+    loop_decay_init: float = 0.4472135954999579
     loop_state_std: float | None = None  # std of the random initial state h_0; None = sqrt(2 / (5 d_model)) ("like-init")
     loop_state_seed: int = 0  # seed of the fixed initial state used at evaluation
     # Weight init of the looped model: scaled_zero = Parcae's Transformer setup (Table 18, the official code's "scaled-zero":

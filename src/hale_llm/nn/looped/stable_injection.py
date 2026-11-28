@@ -31,10 +31,10 @@ class StableInjection(nn.Module):
     the optimizer can reach, not only at initialisation.
 
     Initialisation is not given in the paper either. Here ``log_A = 0`` (``A = -1``), ``Delta`` is chosen so that
-    ``A_bar`` starts at ``decay_init`` (default 0.5), and ``B = I``.
+    ``A_bar`` starts at ``decay_init`` (default ``sqrt(1/5) = 0.447``, the official code's ``ssm_decay``), and ``B = I``.
     """
 
-    def __init__(self, d_model: int, decay_init: float = 0.5) -> None:
+    def __init__(self, d_model: int, decay_init: float = math.sqrt(0.2)) -> None:
         super().__init__()
         if not 0.0 < decay_init < 1.0:
             raise ValueError(f"decay_init={decay_init} must be strictly between 0 and 1 (it is the initial A_bar)")
