@@ -1,0 +1,18 @@
+# Fully Looped Transformer (Fu et al., arXiv 2605.18797; docs/looped_fully_looped.md), on the nano MoE model.
+# ALL 8 distinct blocks are looped (no prelude, no coda). From the second loop on, every block's attention takes its
+# query from the previous loop's output (Attention Injection). With 4 loops the effective depth is 8 x 4 = 32 blocks
+# for the parameters of 8 (close to the Parcae nano's 36). The paper trains K = 3, 6, 9, 12 (stable up to 12).
+inherits: ../autoregressive_moe/nano.yaml
+variant: autoregressive_moe_fully_looped
+
+model:
+  ffn_type: moe                         # moe (default here) | mlp: the paper uses dense blocks (mlp = paper-faithful)
+  fully_looped_num_loops: 4             # K: loops in training (fixed per run, as in the paper; field default 12)
+  # fully_looped_eval_loops: 4          # loops at validation / generation (default K); the paper reports gains up to
+  #                                     # the trained K and unpredictable results beyond it
+  fully_looped_supervised_loops: end    # end (paper) | few (loops 2K//3 .. K-1, about the last third) | step (every loop)
+
+experiment:
+  enabled: true
+  root: data/experiments
+  name: autoregressive_moe_fully_looped_nano

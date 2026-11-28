@@ -8,3 +8,4 @@ from hale_llm.models import models_autoregressive as _autoregressive  # noqa: F4
 from hale_llm.models import models_mtp as _mtp  # noqa: F401
 from hale_llm.models import models_looped as _looped  # noqa: F401
 from hale_llm.models import models_looped_additive as _looped_additive  # noqa: F401
+from hale_llm.models import models_looped_fully_looped as _looped_fully_looped  # noqa: F401
