@@ -1,0 +1,27 @@
+# Universal Transformer with Adaptive Computation Time (docs/looped_ut_act.md; Dehghani et al. 2018, tensor2tensor
+# adaptive_universal_transformer), on the nano MoE model. ONE transformer block is applied up to ut_act_max_steps times;
+# every position decides on its own when to stop (ACT halting), and a ponder loss keeps the number of steps down.
+# The plain nano model has 8 distinct blocks; this one has 1 (t2t widens the UT block to make up for the lost capacity;
+# not done here, so the width is the same as the other nano variants).
+inherits: ../autoregressive_moe/nano.yaml
+variant: autoregressive_moe_ut_act
+
+model:
+  ffn_type: moe                   # moe (default here) | mlp: the paper / t2t use a dense feed-forward (paper-faithful)
+  # prelude + recurrent + coda must equal n_layers. 0 / 1 / 0 is the pure UT (one block shared across all of depth).
+  n_layers: 1
+  ut_prelude_layers: 0            # plain blocks before the loop (t2t mix_with_transformer "before_ut")
+  ut_recurrent_layers: 1          # blocks inside the recurrent unit (t2t num_inrecurrence_layers)
+  ut_coda_layers: 0               # plain blocks after the loop (t2t "after_ut")
+  ut_act_max_steps: 16            # t2t act_max_steps = 2 x num_hidden_layers (2 x the 8 layers of the plain nano model)
+  ut_act_epsilon: 0.01            # a position halts once its summed halting probability exceeds 1 - epsilon
+  ut_act_halting_bias_init: 1.0   # initial bias of the sigmoid halting unit (t2t default)
+  ut_act_loss_weight: 0.01        # ponder loss: weight x mean(n_updates + remainders) (t2t default)
+  ut_act_type: basic              # basic | accumulated | random (t2t act_type; "global" would look at future tokens)
+  ut_position_signal: timing      # timing = t2t sinusoid added at every step (pos_encoding unused) | model = pos_encoding (RoPE) in the blocks
+  ut_step_signal: learned         # learned (t2t default) | sinusoid (the paper's Eq. 6-7) | none
+
+experiment:
+  enabled: true
+  root: data/experiments
+  name: autoregressive_moe_ut_act_nano

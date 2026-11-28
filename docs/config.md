@@ -94,6 +94,14 @@ One decoder-only transformer. The blocks are pre-norm: `x + attention(norm(x))`,
 | `loop_eval_recurrence` | int | `mu_rec` | Looped variant: loops at validation and generation. |
 | `loop_decay_init` | float | `0.5` | Looped variant: initial `A_bar`, the state's decay per loop, strictly between 0 and 1. |
 | `loop_state_std` / `loop_state_seed` | float / int | `sqrt(2 / (5 d))` / `0` | Looped variant: std of the random initial state, and the seed of the fixed one used at evaluation. |
+| `ut_prelude_layers` / `ut_recurrent_layers` / `ut_coda_layers` | int | `0` / `1` / `0` | UT-ACT variant (`autoregressive_moe_ut_act`, docs/looped_ut_act.md): plain blocks before the loop, blocks in the shared recurrent unit, plain blocks after. Must add up to `n_layers`; 0 / 1 / 0 is the pure Universal Transformer. |
+| `ut_act_max_steps` | int | `16` | UT-ACT: the most steps any position can take. |
+| `ut_act_epsilon` | float | `0.01` | UT-ACT: a position halts once its summed halting probability exceeds `1 - epsilon`. |
+| `ut_act_halting_bias_init` | float | `1.0` | UT-ACT: starting bias of the sigmoid halting unit. |
+| `ut_act_loss_weight` | float | `0.01` | UT-ACT: ponder loss weight, `weight * mean(n_updates + remainders)`, added in training only. |
+| `ut_act_type` | `basic` \| `accumulated` \| `random` | `basic` | UT-ACT: how the step outputs are combined (t2t `act_type`); `random` draws the halting probability at random. |
+| `ut_position_signal` | `timing` \| `model` | `timing` | UT-ACT: `timing` adds the sinusoidal position signal at every step (`pos_encoding` unused); `model` uses `pos_encoding` (RoPE) in the blocks. |
+| `ut_step_signal` | `learned` \| `sinusoid` \| `none` | `learned` | UT-ACT: the step embedding added at every step. |
 | `mtp_offset_remainder` | `balanced` \| `random` | `balanced` | When the global batch `G` (= batch x accum x ranks) is not a multiple of `mtp_depth`, who gets the extra sequences: the least-used offsets (totals stay within 1) or a fresh random subset. |
 | `mtp_loss_reduction` | `sum` \| `mean` \| null | `null` | How the offset (or depth) losses are combined: `sum` = `L_1 + ... + L_N`, `mean` divides by their number. `null` = `sum` for offset-conditioned MTP, `mean` (DeepSeek's `1/D`) for the chained depths. |
 | `mtp_draft_tokens` | int | `1` | Tokens drafted per speculative-decoding round, `1..mtp_depth`, in both modes. Never changes the output, only the speed. |
