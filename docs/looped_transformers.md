@@ -158,7 +158,8 @@ exactly this form.
 The linearised loop `h_{t+1} = A_bar h_t + B_bar e` is stable only if `rho(A_bar) < 1`. Here `A_bar` is diagonal, so
 `rho(A_bar) = max_i exp(-Delta_i exp(log_A_i))`, and `Delta = softplus(delta_raw) > 0` makes every entry lie in (0, 1) for
 **any** parameter values. `B` stays unconstrained (the paper normalises its input `e` instead), and `A`, `Delta`, `B` and the
-readout matrix are excluded from Muon and from weight decay, as in the paper (Table 20). The tests check the
+readout matrix are excluded from Muon and from weight decay, as in the paper (Table 20); the official code differs here (see
+below). The tests check the
 property after random kicks to every parameter and during real training with a large learning rate.
 
 ## What the paper does not say, and what this code chose
@@ -174,8 +175,8 @@ These are decisions of this implementation, not statements of the paper:
 | Std of `h_0` | `sqrt(2 / (5 d))` ("like-init", the weight-init std of Takase et al.) | the paper writes `sigma` and `sigma^2` inconsistently and gives no value |
 | `h_0` at evaluation | one fixed noise table `[max_length, d]` shared by the batch | a validation loss must not change between calls, and the logits of a prefix must not change when tokens are appended |
 | Layer split | thirds of `model.n_layers` (prelude, recurrent, coda), or set explicitly | the paper's Table 18 loops "the middle third" (6 layers: 2/2/2) |
-| Residual init scale | `0.02 / sqrt(2 x effective depth)`, effective depth = prelude + recurrent x `mu_rec` + coda | keeps the residual stream from growing with the number of loops |
-| MoE balancing loss | the value of the last loop of each layer | the blocks are re-run, each run overwrites it |
+| Weight init (`loop_init`) | `scaled_zero` (default): every Linear and the embedding at N(0, 2 / (5 d)), the residual output projections (attention output, FFN / expert output) at zero; `small_init`: N(0, 2 / (5 d)) everywhere; `effective_depth`: N(0, 0.02), residual outputs at `0.02 / sqrt(2 (prelude + recurrent x mu_rec + coda))` | `scaled_zero` is the paper's Transformer setup (Table 18) and the official code's `init_strategy="scaled-zero"` (`out_proj = out_attn = 0`, `std = sqrt(2 / (5 d))`); `small_init` is the RDM setup (Table 17). The official code draws (truncated) orthogonal matrices with that std (`init_orthogonal=True`); here plain normals |
+| MoE balancing loss | `prelude + mean over the gradient loops of the recurrent unit's loss + coda` (`LoopedBackbone.moe_balance_loss`, used by `models_looped/loss.py`) | each MoE layer overwrites its loss on every call, so it is read after every loop that has a gradient; the mean keeps `moe_aux_loss_coef` meaning one term per distinct layer. No-gradient loops are left out. Sequences still sitting out a gradient round (`T_i < mu_bwd`, about 4 percent for Poisson(8)) are still routed and counted, since the MoE layer cannot mask tokens. The paper has no MoE |
 
 The paper's Algorithm 1 writes `R(h_t, e)` inside the update of `h_t` (a typo for `h_{t-1}`); the code follows Eq. (1).
 
@@ -193,7 +194,7 @@ I read the paper's text, including the appendices (Algorithms 1, 2, 3, 4, Append
 | Prelude / recurrent / coda, `h_0` random | Sec. 2.1, 4.1, Table 17/18 | `LoopedBackbone` |
 | Gradient clipping 1.0, AdamW betas (0.9, 0.95), no weight decay on these parameters | Appendix Q | repo defaults; the injection and readout are excluded from decay |
 
-Tests (`claude_tests/unit/test_looped_parcae.py`, 57 tests) also compare the whole eval forward pass with a hand-written loop
+Tests (`claude_tests/unit/test_looped_parcae.py`, 68 tests) also compare the whole eval forward pass with a hand-written loop
 from the equations, check causality for every number of loops, prefix consistency for generation, document and padding masks,
 that the parameter count does not grow with the loops, and train through the real trainer with AdamW and Muon. Fifteen
 deliberately injected bugs (a positive `A`, an unconstrained `Delta`, no truncation, wrong sit-out rule, no prelude norm,
@@ -203,3 +204,23 @@ Limits of this check: the scaling-law part of the paper (Section 5.2 and 5.3: ho
 data grow with compute, and the saturating exponential in the test-time loops) is not implemented here; only the model and its
 training algorithm are. Results of the paper (for example the 6.2 percent lower validation perplexity than a Huginn-style
 model) are not reproduced by this code.
+
+## Checked against the official code
+
+The official implementation is [github.com/SandyResearch/parcae](https://github.com/SandyResearch/parcae)
+(`parcae_lm/models/parcae/parcae.py`, `parcae_lm/modules/injection.py`, `parcae_lm/models/parcae/init.py`,
+`parcae_lm/utils/init.py`, `recpre/optim/muon_adamw.py`, `parcae_lm/configs/parcae/parcae-small-140m.py`).
+
+| Item | Official code | Here |
+|---|---|---|
+| Injection | `x * exp(-softplus(dt_bias) * exp(A_log)) + softplus(dt_bias) * (e @ B^T)` | same (`Delta = softplus`, `A_log`, `B`) |
+| `A_log`, `B` init | zeros, identity | same |
+| `dt_bias` init | `A_bar = ssm_decay = sqrt(1/5) = 0.447` (default for `scaled-zero`) | `loop_decay_init = 0.5` (not changed) |
+| Readout `C` init | a Linear with the default std, i.e. random (truncated orthogonal, gain `sqrt(2/5)`), not the identity | identity (not changed) |
+| `h_0` | "like-init": truncated normal (at 3 std), std `sqrt(2 / (5 d))`; drawn fresh also in evaluation | untruncated normal, same std; a fixed table in evaluation (deliberate: deterministic validation and prefix-consistent generation) |
+| Depth sampling | `poisson-truncated-full`: `T = max(1, Poisson(mu_rec))`, `k = min(T, mu_bwd)` grad loops, `n = T - k` no-grad loops, per sequence; redraws if all `n` are 0 (a DDP guard); a per-step seeded generator | same distribution and same per-sequence no-grad / grad split (the official code starts all sequences together and stops them early, this code starts them late and ends them together; each sequence's result is identical); no redraw, global RNG |
+| Evaluation | `mu_rec` loops, all without gradient | `loop_eval_recurrence` (default `mu_rec`) loops |
+| Prelude norm | `prelude_norm=True` (RMSNorm) | `prelude_norm` |
+| Optimizer groups | MuonAdamW: `A_log`, `dt_bias`, norms, embeddings, head on AdamW (no decay), but the 2-D `B` and `C` on **Muon** (with Muon's decay) | `injection` and `readout` on AdamW without decay, as the paper's Table 20 says |
+| Block details | QK-norm, ReLU^2 MLP, value embeddings, tied embeddings | this repo's shared blocks (not changed) |
+

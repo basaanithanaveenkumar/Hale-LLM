@@ -64,6 +64,10 @@ class ModelConfig(StrictModel):
     loop_decay_init: float = 0.5  # initial A_bar (the state's decay per loop), in (0, 1); the paper does not give one
     loop_state_std: float | None = None  # std of the random initial state h_0; None = sqrt(2 / (5 d_model)) ("like-init")
     loop_state_seed: int = 0  # seed of the fixed initial state used at evaluation
+    # Weight init of the looped model: scaled_zero = Parcae's Transformer setup (Table 18, the official code's "scaled-zero":
+    # N(0, 2 / (5 d)) everywhere, residual output projections zero); small_init = N(0, 2 / (5 d)) everywhere (the RDM setup,
+    # Table 17); effective_depth = N(0, 0.02) with residual outputs at 0.02 / sqrt(2 (prelude + recurrent mu_rec + coda)).
+    loop_init: Literal["scaled_zero", "small_init", "effective_depth"] = "scaled_zero"
 
     # Offset-conditioned MTP (off by default = the DeepSeek-V3 depths above). With it on, ONE MTP module replaces the `mtp_depth`
     # chained depths, and every training step each sequence gets an offset n in 1..mtp_depth (so `mtp_depth` is the number

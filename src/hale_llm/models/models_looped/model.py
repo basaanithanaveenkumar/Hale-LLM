@@ -19,8 +19,9 @@ for _name in ALL_VARIANTS:
 class LoopedAutoregressiveLM(nn.Module):
     """``prelude -> (stable injection + recurrent blocks) x T -> coda`` (see :class:`LoopedBackbone`).
 
-    The loss, the sampler and the data collation are the plain autoregressive ones: the model still returns next-token
-    logits ``[B, S, V]``, so evaluation, metrics and generation work as for every other variant. ``forward`` takes an
+    The sampler and the data collation are the plain autoregressive ones: the model still returns next-token logits
+    ``[B, S, V]``, so evaluation, metrics and generation work as for every other variant. The loss is the next-token
+    loss too, but its MoE balancing term covers every gradient loop (``models_looped/loss.py``). ``forward`` takes an
     optional ``num_loops`` (in the batch under ``"num_loops"``) to run a different depth than the configured one, e.g. to
     see how the loss changes with more loops at test time.
     """

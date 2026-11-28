@@ -1,20 +1,26 @@
 """The looped (Parcae) variant: stable injection, per-sequence depths, truncated backprop, causality, training."""
 
 import math
+from pathlib import Path
 
 import pytest
 import torch
 
 import hale_llm.models  # noqa: F401
 from hale_llm.config.load import load_config
+from hale_llm.config.sections import ModelConfig
+from hale_llm.nn.blocks.feed_forward import FeedForward
 from hale_llm.nn.looped import LoopedBackbone, RecurrenceSampler, StableInjection
+from hale_llm.nn.moe.deepseek_moe import DeepseekMoE
 from hale_llm.optim.parameter_groups import is_hidden_matrix
 from hale_llm.registry import get_loss, get_variant
 
 VOCAB, S, D = 40, 12, 32
 
 
-def _cfg(prelude=1, recurrent=2, coda=1, mean=4, backprop=None, sampling="fixed", ffn="mlp", decay=0.5):
+def _cfg(prelude=1, recurrent=2, coda=1, mean=4, backprop=None, sampling="fixed", ffn="mlp", decay=0.5, init="small_init"):
+    # small_init by default: the default scaled_zero starts every block as the identity (zero residual outputs), which
+    # would make the reference, mask and causality checks below pass without the blocks doing anything.
     cfg = load_config("configs/autoregressive_moe_looped/nano.yaml")
     cfg.set_context_window(S)
     m = cfg.model
@@ -23,6 +29,7 @@ def _cfg(prelude=1, recurrent=2, coda=1, mean=4, backprop=None, sampling="fixed"
     m.n_layers = prelude + recurrent + coda
     m.loop_prelude_layers, m.loop_recurrent_layers, m.loop_coda_layers = prelude, recurrent, coda
     m.loop_mean_recurrence, m.loop_mean_backprop, m.loop_sampling, m.loop_decay_init = mean, backprop, sampling, decay
+    m.loop_init = init
     return cfg
 
 
@@ -309,9 +316,9 @@ def test_per_sequence_depths_in_one_batch_equal_running_each_sequence_alone():
             x = block(x, positions, None, None)
         e = bb.prelude_norm(x)
         h0 = bb._initial_state(4, S, e)
-        batched = bb._run_loops(h0, e, depths, (positions, None, None))
+        batched, _ = bb._run_loops(h0, e, depths, (positions, None, None))
         for row in range(4):
-            alone = bb._run_loops(h0[row : row + 1], e[row : row + 1], depths[row : row + 1], (positions, None, None))
+            alone, _ = bb._run_loops(h0[row : row + 1], e[row : row + 1], depths[row : row + 1], (positions, None, None))
             assert torch.allclose(batched[row : row + 1], alone, atol=1e-5), row
 
 
@@ -422,7 +429,7 @@ def test_the_config_rejects_bad_loop_settings(field, value):
 
 # ----------------------------------------------------------------------------- the trainer end to end
 def _train_cfg(tmp_path, steps=60):
-    cfg = _cfg(prelude=1, recurrent=1, coda=1, mean=3, sampling="poisson")
+    cfg = _cfg(prelude=1, recurrent=1, coda=1, mean=3, sampling="poisson", init="scaled_zero")  # the default init
     cfg.train.steps, cfg.train.epochs, cfg.train.batch_size, cfg.train.lr = steps, None, 4, 3e-3
     cfg.train.resume, cfg.train.log_every = False, 100
     cfg.train.checkpoint_path = str(tmp_path / "run" / "model.pt")
@@ -459,3 +466,183 @@ def test_the_spectral_radius_stays_below_one_during_real_training(tiny_tokenizer
     delta = torch.nn.functional.softplus(state["backbone.injection.delta_raw"])
     decay = torch.exp(delta * -torch.exp(state["backbone.injection.log_a"]))
     assert float(decay.max()) <= 1.0 and bool((decay > 0).all())
+
+
+# ----------------------------------------------------------------------------- the MoE balancing loss over all gradient loops
+def _moe_layers(blocks):
+    return [block.ffn for block in blocks if isinstance(block.ffn, DeepseekMoE)]
+
+
+def _layer_sum(blocks) -> float:
+    return sum(float(layer.aux_loss) for layer in _moe_layers(blocks))
+
+
+def test_the_balancing_loss_is_prelude_plus_the_mean_over_gradient_loops_plus_coda_computed_by_hand():
+    """Fixed depth 5, mu_bwd 3: the recurrent part is the mean of the per-loop losses of loops 3, 4 and 5 only."""
+    mean, backprop = 5, 3
+    model = _model(ffn="moe", mean=mean, backprop=backprop).train()
+    bb = model.backbone
+    ids = _ids()
+    torch.manual_seed(7)
+    model({"input_ids": ids})
+    got = bb.moe_balance_loss
+
+    # Reference: the same pass written out by hand, reading every layer's loss right after each loop.
+    torch.manual_seed(7)
+    x = bb.positional.encode_embeddings(bb.token_emb(ids))
+    positions = torch.arange(S)
+    for block in bb.prelude:
+        x = block(x, positions, None, None)
+    prelude_loss = _layer_sum(bb.prelude)
+    e = bb.prelude_norm(x)
+    h = torch.randn(ids.size(0), S, D) * bb.state_std  # fixed sampling draws no random numbers
+    per_loop = []
+    for _ in range(mean):
+        u = bb.injection(h, e)
+        for block in bb.recurrent:
+            u = block(u, positions, None, None)
+        per_loop.append(_layer_sum(bb.recurrent))
+        h = u
+    x = h @ bb.readout.t()
+    for block in bb.coda:
+        x = block(x, positions, None, None)
+    coda_loss = _layer_sum(bb.coda)
+
+    gradient_loops = per_loop[mean - backprop :]
+    expected = prelude_loss + sum(gradient_loops) / backprop + coda_loss
+    assert float(got) == pytest.approx(expected, rel=1e-5)
+    assert len({round(v, 6) for v in per_loop}) > 1  # the loops really route differently, so the test can tell
+    assert float(got) != pytest.approx(prelude_loss + per_loop[-1] + coda_loss, rel=1e-6)  # not the last loop only
+    assert got.requires_grad  # it trains the routers
+
+
+@pytest.mark.parametrize("poison_grad_loops", [False, True])
+def test_no_gradient_loops_do_not_contribute_to_the_balancing_loss(poison_grad_loops, monkeypatch):
+    """Overwrite every recurrent MoE loss with 1e6 after the no-grad loops (ignored) or after the grad loops (seen)."""
+    model = _model(ffn="moe", mean=6, backprop=2).train()
+    bb = model.backbone
+    original = bb._recurrent_step
+
+    def poisoned(state, prelude_output, mask_args):
+        out = original(state, prelude_output, mask_args)
+        if torch.is_grad_enabled() == poison_grad_loops:
+            for layer in _moe_layers(bb.recurrent):
+                layer.aux_loss = torch.tensor(1e6)
+        return out
+
+    monkeypatch.setattr(bb, "_recurrent_step", poisoned)
+    model({"input_ids": _ids()})
+    n_layers = len(_moe_layers(bb.recurrent))
+    if poison_grad_loops:
+        assert float(bb.moe_balance_loss) >= n_layers * 1e6  # the gradient loops are what is read
+    else:
+        assert float(bb.moe_balance_loss) < 100  # the 4 no-grad loops left no trace
+
+
+def test_dense_blocks_give_a_zero_balancing_loss():
+    model = _model(ffn="mlp", mean=3).train()
+    model({"input_ids": _ids()})
+    assert float(model.backbone.moe_balance_loss) == 0.0
+
+
+def test_the_looped_loss_adds_the_collected_balancing_loss_and_not_the_last_loop_only():
+    from hale_llm.models.models_autoregressive.loss import autoregressive_loss
+
+    model = _model(ffn="moe", mean=4, backprop=2).train()
+    batch = _batch(_ids(seed=11))
+    torch.manual_seed(5)
+    loss = get_loss("autoregressive_moe_looped")(model, batch)
+    balance = model.backbone.moe_balance_loss
+    torch.manual_seed(5)
+    logits = model(batch)
+    nll = torch.nn.functional.cross_entropy(logits[:, :-1].reshape(-1, VOCAB), batch["labels"][:, :-1].reshape(-1))
+    coef = model.cfg.model.moe_aux_loss_coef
+    assert float(loss) == pytest.approx(float(nll + coef * balance), rel=1e-5)
+    torch.manual_seed(5)
+    assert float(autoregressive_loss(model, batch)) != pytest.approx(float(loss), rel=1e-7)  # the old, last-loop sum
+
+
+# ----------------------------------------------------------------------------- weight init modes
+def _residual_weights(model):
+    """The weights that write into the residual stream: attention output and FFN (or every expert's) output."""
+    weights = []
+    for block in model.backbone.layers:
+        weights.append(block.attn.proj.weight)
+        if isinstance(block.ffn, FeedForward):
+            weights.append(block.ffn.down.weight)
+        else:
+            weights += [expert.w2.weight for expert in [*block.ffn.shared_experts, *block.ffn.routed_experts]]
+    return weights
+
+
+def _other_weights(model):
+    residual = {id(w) for w in _residual_weights(model)}
+    return [
+        m.weight for m in model.modules()
+        if isinstance(m, (torch.nn.Linear, torch.nn.Embedding)) and id(m.weight) not in residual
+    ]
+
+
+def _pooled_std(weights) -> float:
+    return float(torch.cat([w.detach().flatten() for w in weights]).std())
+
+
+def _check_injection_untouched(model):
+    bb = model.backbone
+    assert torch.equal(bb.injection.input_matrix, torch.eye(D)) and torch.equal(bb.readout, torch.eye(D))
+    assert torch.allclose(bb.injection.state_decay(), torch.full((D,), 0.5), atol=1e-6)
+
+
+@pytest.mark.parametrize("ffn", ["mlp", "moe"])
+def test_scaled_zero_init_zeroes_the_residual_outputs_and_scales_the_rest(ffn):
+    model = _model(ffn=ffn, init="scaled_zero")
+    small = math.sqrt(2 / (5 * D))
+    assert all(bool((w == 0).all()) for w in _residual_weights(model))
+    assert _pooled_std(_other_weights(model)) == pytest.approx(small, rel=0.05)
+    assert float(model.backbone.token_emb.weight.std()) == pytest.approx(small, rel=0.1)
+    _check_injection_untouched(model)
+    # Every block starts as the identity, so one loop is exactly the linear injection A_bar h + B_bar e.
+    bb = model.backbone.eval()
+    h, e = torch.randn(2, S, D), torch.randn(2, S, D)
+    with torch.no_grad():
+        assert torch.allclose(bb._recurrent_step(h, e, (torch.arange(S), None, None)), bb.injection(h, e), atol=1e-6)
+
+
+def test_small_init_uses_two_over_five_d_everywhere_including_the_residual_outputs():
+    model = _model(ffn="moe", init="small_init")
+    small = math.sqrt(2 / (5 * D))
+    assert _pooled_std(_residual_weights(model)) == pytest.approx(small, rel=0.05)
+    assert _pooled_std(_other_weights(model)) == pytest.approx(small, rel=0.05)
+    _check_injection_untouched(model)
+
+
+def test_effective_depth_init_scales_the_residual_outputs_by_the_looped_depth():
+    model = _model(ffn="mlp", prelude=1, recurrent=2, coda=1, mean=4, init="effective_depth")
+    effective_depth = 1 + 2 * 4 + 1
+    assert _pooled_std(_residual_weights(model)) == pytest.approx(0.02 / math.sqrt(2 * effective_depth), rel=0.05)
+    assert _pooled_std(_other_weights(model)) == pytest.approx(0.02, rel=0.05)
+    _check_injection_untouched(model)
+
+
+def test_scaled_zero_is_the_default_and_nano_sets_it_and_a_bad_mode_is_refused():
+    assert ModelConfig().loop_init == "scaled_zero"
+    assert load_config("configs/autoregressive_moe_looped/nano.yaml").model.loop_init == "scaled_zero"
+    with pytest.raises(ValueError):
+        ModelConfig(loop_init="xavier")
+
+
+# ----------------------------------------------------------------------------- the trunk follows model.ffn_type
+def test_the_variant_runs_on_dense_blocks_when_the_config_says_ffn_type_mlp(tmp_path):
+    """nano.yaml picks MoE, but the variant does not force it: a child config with ffn_type mlp gets dense blocks."""
+    nano = Path("configs/autoregressive_moe_looped/nano.yaml").resolve()
+    assert load_config(nano).model.ffn_type == "moe"
+    child = tmp_path / "dense.yaml"
+    child.write_text(f"inherits: {nano}\nmodel:\n  ffn_type: mlp\n")
+    cfg = load_config(child)
+    assert cfg.variant == "autoregressive_moe_looped" and cfg.model.ffn_type == "mlp"
+    cfg.set_context_window(S)
+    model = get_variant(cfg.variant)(vocab_size=VOCAB, cfg=cfg).train()
+    assert not model.uses_moe and not any(isinstance(m, DeepseekMoE) for m in model.modules())
+    loss = get_loss(cfg.variant)(model, _batch(_ids(seed=12)))
+    loss.backward()
+    assert torch.isfinite(loss) and float(model.backbone.moe_balance_loss) == 0.0
