@@ -16,6 +16,9 @@ Hardware: plain FP8 needs an Ada or Hopper GPU (compute capability 8.9+, e.g. L4
 H100). MXFP8 and NVFP4 need Blackwell (10.0+, e.g. B200). On a Mac or CPU the recipes
 stop before training with a `LowPrecisionUnavailableError` that says why.
 
+Install: torchao recipes need `uv sync --extra lowp`; Transformer Engine is installed on
+Linux by default; the TorchTitan route uses the vendored `ext_pkgs/torchtitan`.
+
 ## Lean trainer
 
 ```yaml
