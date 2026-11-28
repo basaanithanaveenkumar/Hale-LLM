@@ -80,20 +80,24 @@ def session_from_model(model: nn.Module, tokenizer, cfg: RunConfig, device: str 
 _INFERENCE_KNOBS = ("rope_scaling", "rope_scaling_factor", "rope_original_length")
 
 
-def _adopt_trained_model(cfg: RunConfig, ckpt: dict) -> None:
+def _adopt_trained_model(cfg: RunConfig, ckpt: dict, model_cls: type | None = None) -> None:
     """Rebuild the model exactly as it was trained, whatever the YAML passed to the CLI says.
 
     A checkpoint only fits the architecture it was trained with (width, depth, experts, norm,
     RoPE base, context window). gpt-oss does the same: it reads ``config.json`` from the
     checkpoint folder. Only the RoPE-scaling fields stay under the YAML's control, because
     running past the trained length with YaRN is something you choose at inference time.
+
+    A training-free variant (``model_cls``) may load checkpoints of other variants (``base_variants``) and keep its own
+    inference-only fields from the YAML (``inference_fields``).
     """
     trained = (ckpt.get("config") or {}).get("model")
     if not trained:
         return  # an old checkpoint without a saved config: trust the YAML
-    if ckpt.get("variant") not in (None, cfg.variant):
+    if ckpt.get("variant") not in (None, cfg.variant, *getattr(model_cls, "base_variants", ())):
         raise ValueError(f"checkpoint was trained as variant {ckpt['variant']!r}, config says {cfg.variant!r}")
-    kept = {name: getattr(cfg.model, name) for name in _INFERENCE_KNOBS}
+    kept_names = (*_INFERENCE_KNOBS, *getattr(model_cls, "inference_fields", ()))
+    kept = {name: getattr(cfg.model, name) for name in kept_names}
     adopted = type(cfg.model)(**{**trained, **kept})
     changed = sorted(n for n in type(cfg.model).model_fields if getattr(adopted, n) != getattr(cfg.model, n))
     if changed:
@@ -119,7 +123,10 @@ def load_session(
     import hale_llm.models  # noqa: F401
 
     device = get_device(cfg.device)
-    path = checkpoint_path or cfg.train.checkpoint_path
+    model_cls = get_variant(cfg.variant)
+    # A training-free variant names the trained checkpoint it reuses (the looping retrofit's plain model).
+    base_path = getattr(model_cls, "base_checkpoint_path", lambda _cfg: None)(cfg)
+    path = checkpoint_path or base_path or cfg.train.checkpoint_path
     # A checkpoint lives in <run>/checkpoints/; its tokenizer in <run>/tokenizer/.
     beside_checkpoint = Path(path).resolve().parent.parent / "tokenizer"
     if TokenizerStore.exists(beside_checkpoint):
@@ -127,18 +134,17 @@ def load_session(
     # Inference must never train a tokenizer: it has to be the one the model was trained with.
     tokenizer = tokenizer or build_tokenizer_for(cfg, allow_training=False)
     store = checkpoints or CheckpointStore()
-    model_cls = get_variant(cfg.variant)
 
     if store.exists(path):
         ckpt = store.load(path, device)
-        _adopt_trained_model(cfg, ckpt)
+        _adopt_trained_model(cfg, ckpt, model_cls)
         model = model_cls(vocab_size=ckpt["vocab_size"], cfg=cfg).to(device)
         model.load_state_dict(ckpt["model_state_dict"])
         logger.info("inference session variant={} device={} ckpt={}", cfg.variant, device, path)
         log_model_summary(model, title=f"model summary  variant={cfg.variant}")
         return InferenceSession(model=model, tokenizer=tokenizer, cfg=cfg, device=device)
 
-    explicit_missing = checkpoint_path is not None
+    explicit_missing = checkpoint_path is not None or base_path is not None
     if require_checkpoint or explicit_missing:
         store.load(path, device)
 

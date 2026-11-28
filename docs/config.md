@@ -94,6 +94,10 @@ One decoder-only transformer. The blocks are pre-norm: `x + attention(norm(x))`,
 | `loop_eval_recurrence` | int | `mu_rec` | Looped variant: loops at validation and generation. |
 | `loop_decay_init` | float | `0.5` | Looped variant: initial `A_bar`, the state's decay per loop, strictly between 0 and 1. |
 | `loop_state_std` / `loop_state_seed` | float / int | `sqrt(2 / (5 d))` / `0` | Looped variant: std of the random initial state, and the seed of the fixed one used at evaluation. |
+| `retrofit_checkpoint` | str \| null | `null` | Retrofit (`autoregressive_moe_retrofit`, training-free, see `docs/looped_retrofit.md`): the trained `autoregressive` / `autoregressive_moe` checkpoint to loop. `--checkpoint` overrides it. |
+| `retrofit_start` / `retrofit_end` | int | required | Retrofit: the window `[start, end)` of blocks that is looped (0-based, end exclusive). |
+| `retrofit_repeats` | int | `1` | Retrofit: `K`, the passes over the window (`1` in `block` mode = the trained model). |
+| `retrofit_mode` | `block` \| `loop_parallel` \| `middle_repeat` | `block` | Retrofit: run the window `K` times in a row, average its blocks on one input `K` times (Painters), or run the centre block in every slot (Painters; `K` must be 1). |
 | `mtp_offset_remainder` | `balanced` \| `random` | `balanced` | When the global batch `G` (= batch x accum x ranks) is not a multiple of `mtp_depth`, who gets the extra sequences: the least-used offsets (totals stay within 1) or a fresh random subset. |
 | `mtp_loss_reduction` | `sum` \| `mean` \| null | `null` | How the offset (or depth) losses are combined: `sum` = `L_1 + ... + L_N`, `mean` divides by their number. `null` = `sum` for offset-conditioned MTP, `mean` (DeepSeek's `1/D`) for the chained depths. |
 | `mtp_draft_tokens` | int | `1` | Tokens drafted per speculative-decoding round, `1..mtp_depth`, in both modes. Never changes the output, only the speed. |
