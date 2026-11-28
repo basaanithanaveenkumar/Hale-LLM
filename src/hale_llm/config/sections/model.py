@@ -89,6 +89,21 @@ class ModelConfig(StrictModel):
     # setting), "few" = loops 2K//3 .. K-1 (about the last third), "step" = every loop. The loss is the mean over them.
     fully_looped_supervised_loops: Literal["end", "few", "step"] = "end"
 
+    # Universal Transformer with Adaptive Computation Time (variant `autoregressive_moe_ut_act`; Dehghani et al. 2018,
+    # arXiv 1807.03819, tensor2tensor `universal_transformer_act`). ONE block (the recurrent unit) is applied again and
+    # again, each position halting on its own. Optional plain blocks before / after it (t2t `mix_with_transformer`).
+    # prelude + recurrent + coda must equal n_layers. Defaults are the t2t hparams (`update_hparams_for_universal_transformer`).
+    ut_prelude_layers: int = 0  # plain blocks before the loop (t2t "before_ut"); 0 = pure UT
+    ut_recurrent_layers: int = 1  # blocks inside the recurrent unit (t2t num_inrecurrence_layers)
+    ut_coda_layers: int = 0  # plain blocks after the loop (t2t "after_ut"); 0 = pure UT
+    ut_act_max_steps: int = 16  # t2t act_max_steps (default 2 * num_hidden_layers there)
+    ut_act_epsilon: float = 0.01  # halting threshold is 1 - epsilon
+    ut_act_halting_bias_init: float = 1.0  # initial bias of the sigmoid halting unit
+    ut_act_loss_weight: float = 0.01  # ponder loss weight: weight * mean(n_updates + remainders)
+    ut_act_type: Literal["basic", "accumulated", "random"] = "basic"  # t2t act_type ("global" is not causal, left out)
+    ut_position_signal: Literal["timing", "model"] = "timing"  # timing = t2t sinusoid added every step; model = pos_encoding
+    ut_step_signal: Literal["learned", "sinusoid", "none"] = "learned"  # step ("coordinate") embedding added every step
+
     # Offset-conditioned MTP (off by default = the DeepSeek-V3 depths above). With it on, ONE MTP module replaces the `mtp_depth`
     # chained depths, and every training step each sequence gets an offset n in 1..mtp_depth (so `mtp_depth` is the number
     # of offsets, N). At position t the module reads the trunk state h(t), the real token x(t+n) and a learned embedding of n,
@@ -156,6 +171,14 @@ class ModelConfig(StrictModel):
             self.fully_looped_eval_loops is not None and self.fully_looped_eval_loops < 1
         ):
             raise ValueError("fully_looped_num_loops and fully_looped_eval_loops must be at least 1")
+        if self.ut_prelude_layers < 0 or self.ut_coda_layers < 0 or self.ut_recurrent_layers < 1:
+            raise ValueError("ut_prelude_layers and ut_coda_layers must be >= 0 and ut_recurrent_layers >= 1")
+        if self.ut_act_max_steps < 1:
+            raise ValueError(f"ut_act_max_steps={self.ut_act_max_steps} must be at least 1")
+        if not 0.0 < self.ut_act_epsilon < 1.0:
+            raise ValueError(f"ut_act_epsilon={self.ut_act_epsilon} must be strictly between 0 and 1")
+        if self.ut_act_loss_weight < 0:
+            raise ValueError(f"ut_act_loss_weight={self.ut_act_loss_weight} cannot be negative")
         if self.mtp_depth < 1:
             raise ValueError(f"mtp_depth={self.mtp_depth} must be at least 1")
         if self.mtp_loss_weight < 0 or (self.mtp_loss_weight_final is not None and self.mtp_loss_weight_final < 0):
