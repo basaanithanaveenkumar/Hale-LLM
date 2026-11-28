@@ -10,6 +10,8 @@ model:
   stars_power_iters: 1            # power-iteration steps for v (code: spectral_iters = 1)
   stars_start_fraction: 0.2       # penalty off for the first 20% of steps (code: after warmup_steps = 2000 of 10000)
   stars_loop_sampling: parcae     # parcae (loop_sampling above, per sequence) | log_normal (STARS: one depth per batch)
+  # Parcae's truncated backprop (loop_mean_backprop) still applies. The official STARS code backprops through every loop:
+  # set loop_mean_backprop to stars_loop_max (16) for that. The penalty needs train.lean.compile: false (no double backward).
   # stars_log_normal_mu: 1.7      # log_normal only: round(LogNormal(mu, sigma)) clipped to [min, max] (paper, math setting)
   # stars_log_normal_sigma: 0.4
   # stars_loop_min: 1

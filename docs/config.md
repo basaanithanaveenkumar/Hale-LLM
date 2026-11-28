@@ -94,7 +94,7 @@ One decoder-only transformer. The blocks are pre-norm: `x + attention(norm(x))`,
 | `loop_eval_recurrence` | int | `mu_rec` | Looped variant: loops at validation and generation. |
 | `loop_decay_init` | float | `0.5` | Looped variant: initial `A_bar`, the state's decay per loop, strictly between 0 and 1. |
 | `loop_state_std` / `loop_state_seed` | float / int | `sqrt(2 / (5 d))` / `0` | Looped variant: std of the random initial state, and the seed of the fixed one used at evaluation. |
-| `stars_coef` | float in [0, 1) | `0.1` | STARS variant (`autoregressive_moe_looped_stars`, arXiv 2605.26733): lambda in `(1 - lambda) * next_token + lambda * Jacobian penalty`. `0` turns the penalty off. See [looped_stars.md](looped_stars.md). |
+| `stars_coef` | float in [0, 1) | `0.1` | STARS variant (`autoregressive_moe_looped_stars`, arXiv 2605.26733): lambda in `(1 - lambda) * next_token + lambda * Jacobian penalty`. `0` turns the penalty off. A value above 0 cannot be combined with `train.lean.compile: true` (no double backward under `torch.compile`; the model refuses to build). See [looped_stars.md](looped_stars.md). |
 | `stars_power_iters` | int | `1` | STARS: power-iteration steps for the probe direction `v` (more = closer to the squared spectral radius). |
 | `stars_start_fraction` | float in [0, 1] | `0.2` | STARS: the penalty is off for this fraction of the training steps (the official code starts it after its 2000 warmup steps of 10000). |
 | `stars_loop_sampling` | `parcae` \| `log_normal` | `parcae` | STARS: training depths from Parcae's `loop_sampling` (per sequence), or STARS' log-normal (one depth per batch). |

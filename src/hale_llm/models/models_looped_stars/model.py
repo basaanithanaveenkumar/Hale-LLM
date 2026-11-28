@@ -27,6 +27,12 @@ class StarsLoopedAutoregressiveLM(nn.Module):
 
     def __init__(self, vocab_size: int, cfg) -> None:
         super().__init__()
+        # torch.compile has no double backward, which the penalty needs (create_graph=True): fail here, not mid-step.
+        if cfg.model.stars_coef > 0 and cfg.train.lean.compile:
+            raise ValueError(
+                "train.lean.compile cannot be used with the STARS penalty (model.stars_coef > 0): torch.compile does "
+                "not support double backward. Set train.lean.compile: false, or model.stars_coef: 0."
+            )
         self.backbone = StarsLoopedBackbone(vocab_size, cfg.model)
         self.vocab_size = vocab_size
         self.cfg = cfg

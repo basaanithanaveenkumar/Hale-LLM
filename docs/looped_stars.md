@@ -7,6 +7,13 @@ Variant `autoregressive_moe_looped_stars` (config `configs/autoregressive_moe_lo
 [2605.26733](https://arxiv.org/abs/2605.26733) (ICML 2026). Official code: [github.com/njuyxw/STARS](https://github.com/njuyxw/STARS).
 STARS stands for **STA**bility-driven **R**ecurrent **S**caling.
 
+**Licence.** The official repository has no licence file, so no code was copied from it: this is an independent
+re-implementation from the paper and from reading the official code.
+
+**Limitation: no `torch.compile`.** The penalty is differentiated twice, and `torch.compile` does not support double
+backward. The model refuses to build when `train.lean.compile: true` and `model.stars_coef > 0`. To compile, set
+`stars_coef: 0`, which turns the penalty off.
+
 ## The idea in plain words
 
 A looped model runs the same blocks again and again. If one pass through them *stretches* small differences in the
@@ -70,7 +77,7 @@ loops, as `StarsLoopedBackbone._recurrent_step` does.
 
 | Paper / official code | Ours |
 |---|---|
-| `train_addition/train.py`, `LoopedTransformer.forward`: `x_end = x.detach().requires_grad_(True)` (state after the last loop) | `loop_jacobian_regularizer.py:56`, called at `h_T` in `stars_looped_backbone.py:78` (`_run_loops`) |
+| `train_addition/train.py`, `LoopedTransformer.forward`: `x_end = x.detach().requires_grad_(True)` (state after the last loop) | `loop_jacobian_regularizer.py:56`, called at `h_T` in `stars_looped_backbone.py:88` (`_run_loops`) |
 | `v = torch.randn_like(x_end); v = v / (torch.norm(v) + 1e-12)` (one norm over the whole batch tensor) | `loop_jacobian_regularizer.py:66` |
 | `v_j = torch.autograd.grad(y, x_end, grad_outputs=v, create_graph=True, retain_graph=True)[0]`; `v = v_j / (norm + 1e-12)`, `spectral_iters = 1` | `loop_jacobian_regularizer.py:71`, `stars_power_iters` |
 | `reg_loss = torch.norm(v_j)**2` | `loop_jacobian_regularizer.py:77` |

@@ -353,3 +353,22 @@ def test_the_real_trainer_trains_the_stars_model_and_the_loss_falls(ffn, tiny_to
     state = torch.load(cfg.train.checkpoint_path, weights_only=False)["model_state_dict"]
     fresh = get_variant(cfg.variant)(vocab_size=state["backbone.token_emb.weight"].size(0), cfg=cfg)
     fresh.load_state_dict(state)  # strict: no extra state from the regularizer
+
+
+def test_bf16_autocast_training_on_cpu_runs_and_the_loss_falls(tiny_tokenizer, tmp_path):
+    """Integration: the double backward also works under bf16 autocast (the penalty is summed in float32)."""
+    from hale_llm.training.lean_trainer import train_lean
+
+    cfg = _train_cfg(tmp_path, "moe")
+    cfg.train.lean.precision = "bf16"
+    losses = train_lean(cfg, tokenizer=tiny_tokenizer)
+    assert all(math.isfinite(x) for x in losses) and losses[-1] < 0.7 * losses[0]
+
+
+def test_torch_compile_is_refused_while_the_penalty_is_on():
+    cfg = _cfg(coef=0.1)
+    cfg.train.lean.compile = True
+    with pytest.raises(ValueError, match="double backward"):
+        get_variant(cfg.variant)(vocab_size=VOCAB, cfg=cfg)
+    cfg.model.stars_coef = 0.0  # without the penalty, compiling is allowed
+    assert get_variant(cfg.variant)(vocab_size=VOCAB, cfg=cfg) is not None
