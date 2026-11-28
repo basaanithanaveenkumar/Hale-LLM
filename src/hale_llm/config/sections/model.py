@@ -65,6 +65,15 @@ class ModelConfig(StrictModel):
     loop_state_std: float | None = None  # std of the random initial state h_0; None = sqrt(2 / (5 d_model)) ("like-init")
     loop_state_seed: int = 0  # seed of the fixed initial state used at evaluation
 
+    # Fully Looped Transformer (variant `autoregressive_moe_fully_looped`, Fu et al., "Simply Stabilizing the Loop via
+    # Fully Looped Transformer", arXiv 2605.18797): the WHOLE stack of n_layers blocks is looped (no prelude, no coda).
+    # From the second loop on, every attention takes its query from the previous loop's output (Attention Injection).
+    fully_looped_num_loops: int = 12  # K: loops in training (fixed, as in the paper; its run.sh uses K=12)
+    fully_looped_eval_loops: int | None = None  # loops at validation and generation; None = fully_looped_num_loops
+    # Which loops the training loss reads (the official code's loss_type): "end" = the last loop only (the paper's
+    # setting), "few" = the last third (loops 2K//3 .. K-1), "step" = every loop. The loss is the mean over them.
+    fully_looped_supervised_loops: Literal["end", "few", "step"] = "end"
+
     # Offset-conditioned MTP (off by default = the DeepSeek-V3 depths above). With it on, ONE MTP module replaces the `mtp_depth`
     # chained depths, and every training step each sequence gets an offset n in 1..mtp_depth (so `mtp_depth` is the number
     # of offsets, N). At position t the module reads the trunk state h(t), the real token x(t+n) and a learned embedding of n,
@@ -126,6 +135,10 @@ class ModelConfig(StrictModel):
             raise ValueError(f"loop_mean_backprop={self.loop_mean_backprop} must be at least 1")
         if not 0.0 < self.loop_decay_init < 1.0:
             raise ValueError(f"loop_decay_init={self.loop_decay_init} must be strictly between 0 and 1")
+        if self.fully_looped_num_loops < 1 or (
+            self.fully_looped_eval_loops is not None and self.fully_looped_eval_loops < 1
+        ):
+            raise ValueError("fully_looped_num_loops and fully_looped_eval_loops must be at least 1")
         if self.mtp_depth < 1:
             raise ValueError(f"mtp_depth={self.mtp_depth} must be at least 1")
         if self.mtp_loss_weight < 0 or (self.mtp_loss_weight_final is not None and self.mtp_loss_weight_final < 0):
