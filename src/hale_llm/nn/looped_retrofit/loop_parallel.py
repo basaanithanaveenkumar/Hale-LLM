@@ -14,7 +14,8 @@ from hale_llm.nn.looped_retrofit.window_runner import WindowRunner
 @register_window_runner("loop_parallel")
 class LoopParallel(WindowRunner):
     """``h <- mean_i L_i(h)`` over the window's blocks ``i``, ``K`` times (Sun et al. 2024, "Transformer Layers as
-    Painters", arXiv 2407.09298, Sec. 3.5 "parallel" and 3.7 "looped parallel"; their best K is 3 for Llama2-7B).
+    Painters", arXiv 2407.09298, Sec. 3.5 "parallel" and 3.7 "looped parallel"; the paper's Fig. 9 setting is K = 3,
+    and the best K grows with the window size, Fig. 10).
 
     As in the official code (``gpt/routing_llama.py``, ``method == "loop_parallel"``): every block of the window gets the
     SAME state, the full block outputs (residual included) are stacked and averaged at the window's last block, and the

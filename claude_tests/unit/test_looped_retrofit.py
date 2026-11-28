@@ -168,6 +168,30 @@ def test_evaluation_is_deterministic_and_the_model_starts_in_eval_mode():
         assert torch.equal(model({"input_ids": ids}), model({"input_ids": ids}))
 
 
+def test_the_noisy_router_of_the_nano_config_is_deterministic_in_eval_and_k1_still_matches():
+    """nano.yaml inherits ``moe_router: noisy_topk``; its noise must be off at inference."""
+    cfg = _cfg("moe", repeats=1)
+    cfg.model.moe_router = "noisy_topk"
+    plain_cfg = copy.deepcopy(cfg)
+    plain_cfg.variant = "autoregressive_moe"
+    torch.manual_seed(0)
+    plain = get_variant("autoregressive_moe")(vocab_size=VOCAB, cfg=plain_cfg).eval()
+    ids = _ids()
+    with torch.no_grad():
+        model = get_variant("autoregressive_moe_retrofit")(vocab_size=VOCAB, cfg=cfg, base_model=plain)
+        assert torch.equal(model({"input_ids": ids}), plain({"input_ids": ids}))
+        cfg.model.retrofit_repeats = 2
+        looped = get_variant("autoregressive_moe_retrofit")(vocab_size=VOCAB, cfg=cfg, base_model=plain)
+        assert torch.equal(looped({"input_ids": ids}), looped({"input_ids": ids}))
+
+
+def test_an_unknown_mode_is_refused_by_the_config():
+    from hale_llm.config.sections.model import ModelConfig
+
+    with pytest.raises(ValueError, match="retrofit_mode"):
+        ModelConfig(retrofit_mode="no_such_mode")
+
+
 def test_the_retrofit_adds_no_parameters_and_has_the_plain_state_dict_keys():
     plain = _plain("moe")
     model = _retrofit(plain, "moe", repeats=3)

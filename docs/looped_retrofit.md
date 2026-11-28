@@ -6,7 +6,8 @@ its middle blocks more than once. Nothing is trained, and no parameter is added 
 Why this can work: every pre-norm block computes `h + f(h)`, which is one forward Euler step of size 1. Running a window
 again is roughly like taking more integration steps of the same dynamics. It only helps for a small `K` and a well-chosen
 window. More repeats push the hidden state off the distribution the later blocks saw in training. Sun et al. (App. A.4)
-put it this way: repeating "pushes the input out of the shared representation space".
+observe that "the repeated center layer causes the hidden states to drifts away from each other", with the
+"variance explode at last two layers".
 
 ```mermaid
 flowchart LR
@@ -29,7 +30,8 @@ flowchart LR
   with no training. Its official code is `github.com/floatingbigcat/transformer-as-painter`. That repository now
   returns 404, so the comparison here uses the mirror `github.com/floatingsun/transformer_layers_as_painters`, which
   has the same README and files. The procedures are in `gpt/routing_llama.py` (`LlamaModel.forward`, the
-  `method == ...` branches) and `gpt/example.sh`.
+  `method == ...` branches) and `gpt/example.sh`. The mirror has no licence file, so it was only read for reference;
+  no code was copied from it.
 - **Block repeat:** Li, Li & Zhou, "Skip a Layer or Loop It? Test-Time Depth Adaptation of Pretrained LLMs"
   (CoLa, arXiv 2507.07996), Sec. 3. It is training-free, and its "repeat" action repeats a *contiguous block* of `k`
   layers `r` times (`k, r` in 1..4). CoLa searches for a different layer program for every sample with MCTS. Here
@@ -42,14 +44,14 @@ flowchart LR
 
 | `retrofit_mode` | What runs inside the window | `K = 1` | Source |
 |---|---|---|---|
-| `block` (default) | `start..end-1`, then again, `K` times | the trained model, exactly | CoLa Sec. 3 "repeat k layers r times" |
+| `block` (default) | `start..end-1`, `K` passes in total (`K = r + 1` in CoLa's "repeat r times") | the trained model, exactly | CoLa Sec. 3 "repeat k layers r times" |
 | `loop_parallel` | every window block gets the same `h`; next `h` = mean of their outputs; `K` times | Painters' "parallel" | Painters Sec. 3.5, 3.7; code `loop_parallel` |
 | `middle_repeat` | block `n_layers // 2` once per window slot (`end - start` times); `K` must be 1 | (is the mode) | Painters Sec. 3.3; code `middle_repeat` |
 
 How the window maps to Painters: their `start_layer = N` keeps layers `0..N` and `T-N..T-1` and changes layers
 `N+1 .. T-N-1`. In our half-open window that is `retrofit_start = N + 1`, `retrofit_end = n_layers - N`. Their example
-is `N = 14` on Llama2-7B (32 layers), which gives `[15, 18)`. For looped parallel their best `K` is 3, and Fig. 10 finds
-that the best `K` grows roughly linearly with the window size.
+is `N = 14` on Llama2-7B (32 layers), which gives `[15, 18)`. For looped parallel the paper's Fig. 9 setting is `K = 3`,
+and Fig. 10 finds that the best `K` grows roughly linearly with the window size.
 
 **Mixture of experts:** the MoE blocks inside the window are re-run as they are. On every pass the router picks experts
 again from the state it is given, and nothing is shared or cached between passes. The load-balancing loss is never used
@@ -77,8 +79,8 @@ fields always come from the YAML. The tokenizer is the one next to the checkpoin
 | `loop_parallel`: every window layer reads the same `hidden_states`, outputs pooled, `torch.stack(pool).mean(0)` at layer `end-1`, fed back `repeat_time` times | `nn/looped_retrofit/loop_parallel.py:33-37` |
 | Painters Sec. 3.7 / `example.sh`: `repeat_time_or_seed=3` | `retrofit_repeats` (set 3 for the paper's setting) |
 | `middle_repeat`: `[int(num_layers / 2)] * len(range(N+1, T-N))` | `nn/looped_retrofit/middle_repeat.py:34,41` |
-| Painters Sec. 3.3 "looping on this layer for T - 2N + 1 times" | window length `end - start` |
-| CoLa Sec. 3 "each action modifies a contiguous block of layers", repeat `r` times | `nn/looped_retrofit/block_repeat.py:31-34` |
+| Painters Sec. 3.3 "looping on this layer for T - 2N + 1 times"; the code gives `len(range(N+1, T-N)) = T-2N-1` slots | window length `end - start` (the code is followed) |
+| CoLa Sec. 3 "each action modifies a contiguous block of layers", repeat `r` times (our `K` = total passes = `r + 1`) | `nn/looped_retrofit/block_repeat.py:31-34` |
 | No weight is updated (both papers) | loss refuses training (`models/models_looped_retrofit/loss.py`), `hale-llm-train` refuses (`cli/train.py:103`) |
 
 ## What the sources do not say (choices made here)

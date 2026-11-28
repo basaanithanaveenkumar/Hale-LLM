@@ -17,7 +17,8 @@ class BlockRepeat(WindowRunner):
 
     This is the "repeat ``k`` contiguous layers ``r`` times" action of CoLa (Li, Li & Zhou 2025, arXiv 2507.07996,
     Sec. 3: "each action modifies a contiguous block of layers"), used here with one fixed window and ``K`` for every
-    input instead of a per-sample search. The Painters code has no sequential block repeat (only the parallel loop and
+    input instead of a per-sample search. ``K`` (``retrofit_repeats``) is the TOTAL number of passes over the window,
+    i.e. ``K = r + 1`` in CoLa's "repeat r times" wording. The Painters code has no sequential block repeat (only the parallel loop and
     the single-layer middle repeat, see the other runners). ``K = 1`` is exactly the trained model.
 
     Each pre-norm block is ``h + f(h)``, one forward Euler step of size 1, so going through the window again is like

@@ -13,7 +13,7 @@ model:
   retrofit_start: 3
   retrofit_end: 6
   retrofit_repeats: 2               # K: 1 = the trained model (block mode); keep it small, more drifts off-distribution
-  retrofit_mode: block              # block | loop_parallel (Painters, K = 3 in the paper) | middle_repeat (needs K = 1)
+  retrofit_mode: block              # block | loop_parallel (Painters Fig. 9 uses K = 3) | middle_repeat (needs K = 1)
 
 # A retrofit has no run folder of its own: the weights and the tokenizer come from retrofit_checkpoint's run.
 experiment:

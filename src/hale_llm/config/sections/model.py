@@ -74,7 +74,7 @@ class ModelConfig(StrictModel):
     retrofit_repeats: int = 1  # K: passes over the window (block, loop_parallel); 1 = the trained model in block mode
     # block = run the window K times in a row | loop_parallel = average the window's blocks on one input, K times |
     # middle_repeat = every window slot runs block n_layers // 2 (needs retrofit_repeats: 1)
-    retrofit_mode: str = "block"
+    retrofit_mode: Literal["block", "loop_parallel", "middle_repeat"] = "block"
 
     # Offset-conditioned MTP (off by default = the DeepSeek-V3 depths above). With it on, ONE MTP module replaces the `mtp_depth`
     # chained depths, and every training step each sequence gets an offset n in 1..mtp_depth (so `mtp_depth` is the number

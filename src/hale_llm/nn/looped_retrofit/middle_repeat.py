@@ -15,7 +15,8 @@ from hale_llm.nn.looped_retrofit.window_runner import WindowRunner
 class MiddleRepeat(WindowRunner):
     """Run block ``n_layers // 2`` once per window slot, i.e. ``end - start`` times in a row (Sun et al. 2024,
     "Transformer Layers as Painters", arXiv 2407.09298, Sec. 3.3: the middle layers' weights are replaced "with those of
-    the center layer, effectively looping on this layer for T - 2N + 1 times").
+    the center layer, effectively looping on this layer for T - 2N + 1 times"). The code gives
+    ``len(range(N + 1, T - N)) = T - 2N - 1`` slots instead; the code is followed (``end - start`` passes).
 
     The centre is ``int(num_layers / 2)`` as in the official code (``gpt/routing_llama.py``, ``method ==
     "middle_repeat"``), whatever the window. The number of passes is the window length, so ``retrofit_repeats`` must stay
