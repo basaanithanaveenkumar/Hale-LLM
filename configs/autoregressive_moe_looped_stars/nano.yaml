@@ -1,0 +1,19 @@
+# Parcae looped transformer + the STARS Jacobian penalty (docs/looped_stars.md; arXiv 2605.26733, github.com/njuyxw/STARS).
+# Everything of ../autoregressive_moe_looped/nano.yaml (2 prelude + 4 looped + 2 coda blocks, Poisson(8) depths), plus one
+# extra recurrent step per training batch from the final loop state to measure how much the loop stretches its input.
+inherits: ../autoregressive_moe_looped/nano.yaml
+variant: autoregressive_moe_looped_stars
+
+model:
+  ffn_type: moe                   # moe (default here) | mlp: the paper uses dense blocks
+  stars_coef: 0.1                 # lambda: loss = (1 - lambda) * next_token + lambda * ||v^T J||^2 (paper and code: 0.1)
+  stars_power_iters: 1            # power-iteration steps for v (code: spectral_iters = 1)
+  stars_start_fraction: 0.2       # penalty off for the first 20% of steps (code: after warmup_steps = 2000 of 10000)
+  stars_loop_sampling: parcae     # parcae (loop_sampling above, per sequence) | log_normal (STARS: one depth per batch)
+  # stars_log_normal_mu: 1.7      # log_normal only: round(LogNormal(mu, sigma)) clipped to [min, max] (paper, math setting)
+  # stars_log_normal_sigma: 0.4
+  # stars_loop_min: 1
+  # stars_loop_max: 16
+
+experiment:
+  name: autoregressive_moe_looped_stars_nano
