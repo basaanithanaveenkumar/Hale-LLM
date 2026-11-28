@@ -65,6 +65,26 @@ class ModelConfig(StrictModel):
     loop_state_std: float | None = None  # std of the random initial state h_0; None = sqrt(2 / (5 d_model)) ("like-init")
     loop_state_seed: int = 0  # seed of the fixed initial state used at evaluation
 
+    # Relaxed Recursive Transformer (variant `autoregressive_moe_relaxed`, Bae et al., arXiv 2410.20672): the n_layers
+    # blocks are ONE shared recursive block that is run relaxed_num_loops times (effective depth n_layers x loops), and
+    # every (block, loop) pair adds its own LoRA delta to the shared projections. See docs/looped_relaxed.md.
+    relaxed_num_loops: int = 2  # B: how many times the shared block is run (the paper's Gemma 2B: 18 layers -> 9 x 2)
+    relaxed_sharing: Literal["cycle", "sequence"] = "cycle"  # CYCLE: 0 1 .. K-1 0 1 ..; SEQUENCE: 0 0 1 1 .. (App. B)
+    relaxed_lora_rank: int = 16  # r of every LoRA module; 0 = no LoRA (a plain Recursive Transformer)
+    relaxed_lora_alpha: float | None = None  # LoRA scale = alpha / r; None = r (scale 1, the paper's W' + BA)
+    relaxed_lora_dropout: float = 0.0  # dropout on the LoRA input (not in the paper; peft's lora_dropout)
+    # Which shared projections get a LoRA delta: attention query / key / value / output and the feed-forward matrices.
+    relaxed_lora_targets: list[Literal["query", "key", "value", "output", "ffn"]] = [
+        "query", "key", "value", "output", "ffn",
+    ]
+    # With ffn_type: moe, which experts get LoRA on their w1 / w2 / w3: every expert, or the shared expert(s) only.
+    relaxed_moe_lora_experts: Literal["all", "shared"] = "all"
+    # Optional: convert a trained full-size checkpoint (n_layers x loops blocks) as in the paper (Sec. 2.2-2.3): the
+    # shared weights start as the average / stepwise / lower selection of its layers, the LoRAs as the truncated SVD
+    # of the residual W_l - W_shared. None = train from scratch (standard LoRA init: A Gaussian, B zero).
+    relaxed_init_from_checkpoint: str | None = None
+    relaxed_init_strategy: Literal["average", "stepwise", "lower"] = "average"
+
     # Offset-conditioned MTP (off by default = the DeepSeek-V3 depths above). With it on, ONE MTP module replaces the `mtp_depth`
     # chained depths, and every training step each sequence gets an offset n in 1..mtp_depth (so `mtp_depth` is the number
     # of offsets, N). At position t the module reads the trunk state h(t), the real token x(t+n) and a learned embedding of n,
@@ -126,6 +146,16 @@ class ModelConfig(StrictModel):
             raise ValueError(f"loop_mean_backprop={self.loop_mean_backprop} must be at least 1")
         if not 0.0 < self.loop_decay_init < 1.0:
             raise ValueError(f"loop_decay_init={self.loop_decay_init} must be strictly between 0 and 1")
+        if self.relaxed_num_loops < 1:
+            raise ValueError(f"relaxed_num_loops={self.relaxed_num_loops} must be at least 1")
+        if self.relaxed_lora_rank < 0:
+            raise ValueError(f"relaxed_lora_rank={self.relaxed_lora_rank} cannot be negative (0 turns LoRA off)")
+        if self.relaxed_lora_alpha is not None and self.relaxed_lora_alpha <= 0:
+            raise ValueError(f"relaxed_lora_alpha={self.relaxed_lora_alpha} must be positive")
+        if not 0.0 <= self.relaxed_lora_dropout < 1.0:
+            raise ValueError(f"relaxed_lora_dropout={self.relaxed_lora_dropout} must be in [0, 1)")
+        if len(set(self.relaxed_lora_targets)) != len(self.relaxed_lora_targets):
+            raise ValueError(f"relaxed_lora_targets={self.relaxed_lora_targets} lists a target twice")
         if self.mtp_depth < 1:
             raise ValueError(f"mtp_depth={self.mtp_depth} must be at least 1")
         if self.mtp_loss_weight < 0 or (self.mtp_loss_weight_final is not None and self.mtp_loss_weight_final < 0):

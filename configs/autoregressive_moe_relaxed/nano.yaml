@@ -1,0 +1,23 @@
+# Relaxed Recursive Transformer (Bae et al., arXiv 2410.20672; docs/looped_relaxed.md), on the nano MoE model.
+# n_layers is the number of DISTINCT (shared) blocks K: 4 blocks looped 2 times give the depth of the 8-layer nano
+# model for about half its block parameters, plus a LoRA delta per (block, loop) on every projection.
+inherits: ../autoregressive_moe/nano.yaml
+variant: autoregressive_moe_relaxed
+
+model:
+  ffn_type: moe                   # moe (default here) | mlp: dense blocks, the paper-faithful version
+  n_layers: 4                     # K: shared blocks (the effective depth is n_layers x relaxed_num_loops = 8)
+  relaxed_num_loops: 2            # B: how many times the shared block is run
+  relaxed_sharing: cycle          # cycle (paper default: 0 1 2 3 0 1 2 3) | sequence (0 0 1 1 2 2 3 3)
+  relaxed_lora_rank: 16           # r; 0 = no LoRA, a plain Recursive Transformer
+  # relaxed_lora_alpha: null      # LoRA scale = alpha / r; null = r (scale 1, the paper's W' + BA)
+  relaxed_lora_dropout: 0.0       # dropout on the LoRA input (not in the paper)
+  relaxed_lora_targets: [query, key, value, output, ffn]   # the paper relaxes every shared linear matrix
+  relaxed_moe_lora_experts: all   # all | shared: with ffn_type moe, LoRA on every expert or on the shared expert only
+  # relaxed_init_from_checkpoint: null   # path to a trained 8-layer (n_layers x loops) checkpoint to convert, as in the paper
+  # relaxed_init_strategy: average       # average (paper's best for relaxed) | stepwise | lower
+
+experiment:
+  enabled: true
+  root: data/experiments
+  name: autoregressive_moe_relaxed_nano

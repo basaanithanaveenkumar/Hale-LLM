@@ -94,6 +94,12 @@ One decoder-only transformer. The blocks are pre-norm: `x + attention(norm(x))`,
 | `loop_eval_recurrence` | int | `mu_rec` | Looped variant: loops at validation and generation. |
 | `loop_decay_init` | float | `0.5` | Looped variant: initial `A_bar`, the state's decay per loop, strictly between 0 and 1. |
 | `loop_state_std` / `loop_state_seed` | float / int | `sqrt(2 / (5 d))` / `0` | Looped variant: std of the random initial state, and the seed of the fixed one used at evaluation. |
+| `relaxed_num_loops` | int | `2` | Relaxed recursive variant (`autoregressive_moe_relaxed`, `docs/looped_relaxed.md`): times the `n_layers` shared blocks are run; depth = `n_layers x loops`. |
+| `relaxed_sharing` | `cycle` \| `sequence` | `cycle` | Relaxed variant: block order `0 1 .. K-1` repeated, or each block `B` times in a row. |
+| `relaxed_lora_rank` / `relaxed_lora_alpha` / `relaxed_lora_dropout` | int / float \| null / float | `16` / `null` (= rank) / `0.0` | Relaxed variant: LoRA rank (`0` = plain Recursive Transformer), scale `alpha / r`, and input dropout. |
+| `relaxed_lora_targets` | list | `[query, key, value, output, ffn]` | Relaxed variant: projections that get a per-loop LoRA delta. |
+| `relaxed_moe_lora_experts` | `all` \| `shared` | `all` | Relaxed variant with `ffn_type: moe`: LoRA on every expert or on the shared expert(s) only. |
+| `relaxed_init_from_checkpoint` / `relaxed_init_strategy` | str \| null / `average` \| `stepwise` \| `lower` | `null` / `average` | Relaxed variant: convert a trained `n_layers x loops`-layer checkpoint (shared-weight init + SVD LoRA init). |
 | `mtp_offset_remainder` | `balanced` \| `random` | `balanced` | When the global batch `G` (= batch x accum x ranks) is not a multiple of `mtp_depth`, who gets the extra sequences: the least-used offsets (totals stay within 1) or a fresh random subset. |
 | `mtp_loss_reduction` | `sum` \| `mean` \| null | `null` | How the offset (or depth) losses are combined: `sum` = `L_1 + ... + L_N`, `mean` divides by their number. `null` = `sum` for offset-conditioned MTP, `mean` (DeepSeek's `1/D`) for the chained depths. |
 | `mtp_draft_tokens` | int | `1` | Tokens drafted per speculative-decoding round, `1..mtp_depth`, in both modes. Never changes the output, only the speed. |
