@@ -72,7 +72,12 @@ backbone with `n_layers x relaxed_num_loops` layers and the same width and FFN t
 2. Each depth's LoRA pair takes the rank-`r` truncated SVD of `W_l - W'`: `B = U_r S_r / scale` and `A = V_r^T`.
    When the residual is exactly zero (`stepwise` / `lower`, at the depth whose layer was copied), the pair keeps the
    standard init.
-3. The embedding, final norm and head are copied.
+3. The embedding, final norm and head are copied. With `tie_embeddings: true`, only `token_emb` is copied and serves
+   as the head. If the checkpoint's `lm_head` is untied, it is dropped with a warning.
+
+**Caveat:** the conversion is meaningful for **dense (`mlp`) checkpoints**, as in the paper. For an MoE checkpoint it
+is only a heuristic. Expert `e` in layer `i` is not aligned with expert `e` in layer `j`, because experts can be
+permuted. Averaging them or taking their residual therefore pairs up unrelated experts.
 
 ## Faithfulness
 
@@ -81,23 +86,27 @@ backbone with `n_layers x relaxed_num_loops` layers and the same width and FFN t
 | Eq. 3, `h^l = f(h^{l-1}; Phi'_{block(l)}, Delta Phi'_l)` | `nn/looped_relaxed/relaxed_backbone.py:133` (loop over the `K*B` depths) |
 | Sec. 2.1 / App. B CYCLE `l mod K`; SEQUENCE `l div B` (code: `sharing_strategy/llama.py`) | `nn/looped_relaxed/sharing_schedule.py:31`, `:33` |
 | Sec. 2.3: one LoRA per depth; first loop uses the first, second the second | `lora_delta.py` `ParameterList` of `B` pairs; `block_lora.py:101` `set_loop` |
-| Sec. 2.3: `W'x + BAx`, `A in R^{r x k}`, `B in R^{d x r}` | `lora_delta.py:63` (`forward`) |
+| Sec. 2.3: `W'x + BAx`, `A in R^{r x k}`, `B in R^{d x r}` | `lora_delta.py:64` (`forward`) |
 | "all of the shared, linear weight matrices"; Table G.1 Q / KV / Out / FFN; code `q,k,v,o,gate,up,down` | `block_lora.py:70`, `:86` |
-| code: rank capped at `min(r, in, out)` | `lora_delta.py:41` |
-| code: peft scale `alpha / r` | `lora_delta.py:42` |
-| App. C: standard init, "random Gaussian for A and zero for B" | `lora_delta.py:53` |
+| code: rank capped at `min(r, in, out)` | `lora_delta.py:42` |
+| code: peft scale `alpha / r` | `lora_delta.py:43` |
+| App. C: standard init, "random Gaussian for A and zero for B" (MoR code: peft default, kaiming-uniform A) | `lora_delta.py:54`; we follow the paper's Gaussian |
 | Sec. 2.2: all block parameters tied, RMSNorm included (code `ln_share: true`) | the shared `TransformerBlock`s are reused whole |
-| Sec. 2.2 / code: Average, Stepwise (`round(linspace(0, L-1, K))`), Lower | `svd_lora_initializer.py:82`, `:85`, `:114` |
-| Eq. 4-5 / code `svd_init.py`: `B = U_r S_r`, `A = V_r^T` | `svd_lora_initializer.py:108`-`:111` |
-| App. C: a depth equal to the shared layer gets the standard zero init | `svd_lora_initializer.py:107` |
-| App. E: AdamW | the `lora` segment in `optim/parameter_groups.py` keeps LoRA factors on AdamW, also under Muon / Dion |
+| Sec. 2.2 / code: Average, Stepwise (`round(linspace(0, L-1, K))`), Lower | `svd_lora_initializer.py:92`, `:95`, `:124` |
+| Eq. 4-5 / code `svd_init.py`: `B = U_r S_r`, `A = V_r^T` | `svd_lora_initializer.py:118`-`:121` |
+| App. C: a depth equal to the shared layer gets the standard zero init | `svd_lora_initializer.py:117` |
+| App. E: AdamW | the `lora` segment in `optim/parameter_groups.py` keeps the LoRA factors on AdamW, also under Muon / Dion; the shared weights follow the configured `train.optimizer_type` |
 
 ## What the sources do not say (our choices)
 
 * **Training from scratch.** The paper converts pretrained models; from scratch there is no residual to decompose, so
   the default is standard LoRA init. GPT-2 init is used, with the residual writers scaled by `1 / sqrt(2 K B)`, the
   effective depth (`relaxed_backbone.py:94`).
-* **Gaussian std** of `A`: `1 / r`, which is peft's `init_lora_weights="gaussian"`. The paper says only "Gaussian".
+* **Init of `A`.** The paper says "random Gaussian" and gives no std. The Mixture-of-Recursions code uses peft's
+  default, kaiming-uniform. We use a Gaussian with std `1 / r` (peft's `init_lora_weights="gaussian"`); that std is our
+  choice.
+* **Weight decay.** Under the `adamw` optimizer the LoRA factors are in the undecayed group (weight decay 0), like every
+  other non-hidden parameter. The paper does not state its weight decay.
 * **Alpha.** The paper does not mention it. The code uses peft's `alpha / r`, and an MoR example config uses
   `alpha = 2r`. Our default is `alpha = r` (scale 1), which matches the paper's equations. The SVD init divides `B` by
   the scale so that Eq. 5 holds for any alpha; the code does not do this, and the two agree only at scale 1.
@@ -117,5 +126,12 @@ backbone with `n_layers x relaxed_num_loops` layers and the same width and FFN t
 * **Not implemented:** CYCLE (REV) and the MIDDLE variants of the MoR code; prefix-based relaxation (App. H); early
   exit; and **continuous depth-wise batching** (Sec. 3), which is an inference-serving scheduler, out of scope for
   this training codebase.
-* **torch.compile.** The active loop is a Python attribute read by the hooks, so dynamo specialises on it. This is not
-  tested here.
+* **torch.compile.** The active loop is a Python attribute read by the hooks, so dynamo specialises on it. This was
+  smoke-tested on CPU with the `aot_eager` backend in train and eval mode: the logits, the loss and the LoRA gradients
+  match eager mode (`test_torch_compile_matches_eager_in_train_and_eval`). The inductor / CUDA backends are untested.
+
+## Credits
+
+The sharing-strategy, initialisation and SVD-LoRA index rules follow the first author's official
+[Mixture-of-Recursions](https://github.com/raymin0223/mixture_of_recursions) code (Sangmin Bae et al.,
+Apache-2.0 licence). No code was copied; the logic was re-implemented for this codebase.

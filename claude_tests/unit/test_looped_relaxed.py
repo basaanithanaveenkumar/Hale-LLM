@@ -334,12 +334,52 @@ def test_full_rank_svd_init_recovers_every_original_matrix(tmp_path, ffn, sharin
     full, path = _full_checkpoint(tmp_path, cfg)
     cfg.model.relaxed_init_from_checkpoint = str(path)
     model = get_variant(VARIANT)(vocab_size=VOCAB, cfg=cfg)
+    targets = model.backbone.lora[0].targets
+    names = [name for layer_names in targets.values() for name in layer_names]
+    assert {"query", "key", "value", "output"} <= set(targets)
+    assert any("routed_experts" in n for n in names) if ffn == "moe" else {"ffn_up", "ffn_down"} <= set(targets)
     with torch.no_grad():
         for depth in range(model.backbone.schedule.depth):
-            for name in model.backbone.lora[0].targets["query"] + ["attn.proj"]:
+            for name in names:  # every relaxed matrix: all heads of q / k / v, output, FFN or every expert's w1 / w2 / w3
                 want = full.backbone.layers[depth].get_submodule(name).weight
                 assert torch.allclose(_merged_weight(model, depth, name), want, atol=1e-5), (depth, name)
     assert torch.equal(model.backbone.token_emb.weight, full.backbone.token_emb.weight)
+
+
+def test_converting_an_untied_checkpoint_into_a_tied_model_keeps_the_embedding_as_head(tmp_path):
+    cfg = _cfg()
+    full_cfg = copy.deepcopy(cfg)
+    full_cfg.model.n_layers, full_cfg.model.tie_embeddings, full_cfg.variant = 6, False, "autoregressive"
+    torch.manual_seed(4)
+    full = get_variant("autoregressive")(vocab_size=VOCAB, cfg=full_cfg)
+    path = tmp_path / "untied.pt"
+    torch.save({"model_state_dict": full.state_dict()}, path)
+    cfg.model.relaxed_init_from_checkpoint = str(path)
+    model = get_variant(VARIANT)(vocab_size=VOCAB, cfg=cfg)
+    bb = model.backbone
+    assert bb.lm_head.weight is bb.token_emb.weight
+    assert torch.equal(bb.token_emb.weight, full.backbone.token_emb.weight)
+
+
+@pytest.mark.parametrize("ffn", ["mlp", "moe"])
+def test_torch_compile_matches_eager_in_train_and_eval(ffn):
+    """The hooks read a Python attribute (the active loop); compiled code must still pick the right LoRA per depth."""
+    model = _model(ffn=ffn)
+    _randomise_lora(model)
+    compiled = torch.compile(model, backend="aot_eager")
+    batch = _batch(_ids(2))
+    model.eval()
+    with torch.no_grad():
+        assert torch.allclose(compiled(batch), model(batch), atol=1e-5)
+    model.train()
+    torch.manual_seed(0)
+    eager_loss = get_loss(VARIANT)(model, batch)
+    torch.manual_seed(0)
+    compiled_loss = get_loss(VARIANT)(compiled, batch)
+    compiled_loss.backward()
+    assert torch.allclose(compiled_loss, eager_loss, atol=1e-5)
+    # (a routed expert that no token picked has no gradient, compiled or not)
+    assert all(p.grad is not None for n, p in model.named_parameters() if ".lora_b." in n and "routed" not in n)
 
 
 def test_average_init_sets_the_shared_weight_to_the_mean_of_its_layers(tmp_path):

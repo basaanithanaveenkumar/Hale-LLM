@@ -32,6 +32,10 @@ class SvdLoRAInitializer:
        standard init (A Gaussian, B zero), as Appendix C says.
     3. Token embedding, positions, final norm and output head are copied.
 
+    The conversion is meaningful for dense (``mlp``) checkpoints, as in the paper. For an MoE checkpoint it is only a
+    heuristic: expert ``e`` of layer ``i`` is not aligned with expert ``e`` of layer ``j`` (experts are permutable), so
+    averaging them, or taking their residual, pairs up unrelated experts.
+
     LoRA has no bias (peft ``bias="none"``), so the residual of the biases (our dense FFN and attention output have
     biases; Gemma has none) is not recovered: the shared bias is the average / selection.
     """
@@ -68,12 +72,18 @@ class SvdLoRAInitializer:
                 f"the checkpoint has {full_depth} layers, the relaxed model needs n_layers x relaxed_num_loops = "
                 f"{schedule.n_shared} x {schedule.n_loops} = {schedule.depth}"
             )
-        # 1. Everything outside the blocks: embedding, positions, final norm, head.
+        # 1. Everything outside the blocks: embedding, positions, final norm, head. With tied embeddings the head IS the
+        #    embedding, so only token_emb is copied (explicitly, so the result does not depend on the key order); an
+        #    untied checkpoint's own lm_head is then dropped, with a warning.
+        tied = backbone.lm_head.weight is backbone.token_emb.weight
         own = backbone.state_dict()
         for key, target in own.items():
-            if key.startswith(("layers.", "lora.")):
+            if key.startswith(("layers.", "lora.")) or (tied and key == "lm_head.weight"):
                 continue
             self._copy(target, full_state, key)
+        head = full_state.get("lm_head.weight")
+        if tied and head is not None and not torch.equal(head, full_state["token_emb.weight"]):
+            logger.warning("the checkpoint has an untied lm_head; the tied relaxed model keeps its token_emb as the head")
         # 2. The shared blocks.
         sources = self._stepwise_sources(schedule) if self.strategy == "stepwise" else None
         for index, block in enumerate(backbone.layers):

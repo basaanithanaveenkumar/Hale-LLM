@@ -18,8 +18,9 @@ class LoRADelta(nn.Module):
       ``model/relaxation/lora/config.py``).
     * Scale: ``alpha / rank`` (the peft convention the official code uses). The paper writes ``W' + BA`` with no scale,
       so ``alpha = None`` means ``alpha = rank`` (scale 1).
-    * Init: "random Gaussian for matrix A and zero for B" (paper Appendix C). The std is not given; ``1 / rank`` is
-      peft's ``init_lora_weights="gaussian"`` (not in the paper; chosen here because the official code uses peft).
+    * Init: the paper says "random Gaussian for matrix A and zero for B" (Appendix C) without a std. The
+      Mixture-of-Recursions code uses peft's DEFAULT A init (kaiming-uniform), not a Gaussian. We follow the paper's
+      Gaussian; the std ``1 / rank`` (peft's ``init_lora_weights="gaussian"``) is our choice, given in neither source.
     * Dropout on the LoRA input: peft's ``lora_dropout`` (not in the paper; default 0).
 
     The shared layer itself is not modified: :meth:`hook` is registered as a forward hook on it and adds the delta to its
