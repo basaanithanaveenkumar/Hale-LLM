@@ -427,7 +427,7 @@ def test_the_loss_adds_the_collected_balancing_loss_and_it_trains_the_recurrent_
     torch.manual_seed(0)
     model.cfg.model.moe_aux_loss_coef = 0.0
     plain = huginn_loss(model, batch)
-    assert float(total - plain) == pytest.approx(0.01 * float(balance), rel=1e-4)
+    assert float((total - plain).detach()) == pytest.approx(0.01 * float(balance.detach()), rel=1e-4)
     model.zero_grad()
     model.backbone.moe_balance_loss.backward()
     router = model.backbone.recurrent[0].ffn.router
