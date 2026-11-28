@@ -95,7 +95,7 @@ One decoder-only transformer. The blocks are pre-norm: `x + attention(norm(x))`,
 | `loop_decay_init` | float | `0.5` | Looped variant: initial `A_bar`, the state's decay per loop, strictly between 0 and 1. |
 | `loop_state_std` / `loop_state_seed` | float / int | `sqrt(2 / (5 d))` / `0` | Looped variant: std of the random initial state, and the seed of the fixed one used at evaluation. |
 | `ut_prelude_layers` / `ut_recurrent_layers` / `ut_coda_layers` | int | `0` / `1` / `0` | UT-ACT variant (`autoregressive_moe_ut_act`, docs/looped_ut_act.md): plain blocks before the loop, blocks in the shared recurrent unit, plain blocks after. Must add up to `n_layers`; 0 / 1 / 0 is the pure Universal Transformer. |
-| `ut_act_max_steps` | int | `16` | UT-ACT: the most steps any position can take. |
+| `ut_act_max_steps` | int | `16` | UT-ACT: the most steps any position can take. It also sets the size of the learned step table and the depth used to scale the residual init. Backprop runs through all steps, so training keeps activations for up to this many passes of the recurrent unit. |
 | `ut_act_epsilon` | float | `0.01` | UT-ACT: a position halts once its summed halting probability exceeds `1 - epsilon`. |
 | `ut_act_halting_bias_init` | float | `1.0` | UT-ACT: starting bias of the sigmoid halting unit. |
 | `ut_act_loss_weight` | float | `0.01` | UT-ACT: ponder loss weight, `weight * mean(n_updates + remainders)`, added in training only. |

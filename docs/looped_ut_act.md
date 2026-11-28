@@ -7,6 +7,10 @@ Sources:
 
 Where the paper and the code disagree, this implementation follows the code.
 
+Licence: tensor2tensor is Apache-2.0. The ACT halting arithmetic (`act_halting_tracker.py`) and the timing signal
+(`timing_signal.py`) are reimplementations of its algorithms in PyTorch. No code was copied, and both files say so in
+their headers.
+
 ## In plain words
 
 A normal transformer has 8 different blocks and every token goes through all 8. A Universal Transformer has **one**
@@ -99,6 +103,11 @@ flowchart TD
   width of the other nano variants, so it has about 1/8 of their block parameters.
 
 ## Cost notes
+
+Backprop runs through every step (t2t does not truncate it). So training keeps the activations of up to
+`ut_act_max_steps` passes of the recurrent unit in memory, and memory grows with the number of steps the slowest
+position takes. `ut_act_max_steps` also sets the number of rows of the learned step table, and the depth used for the
+residual init scaling (`prelude + recurrent * ut_act_max_steps + coda`).
 
 The loop runs until every position in the batch has halted. Positions that halted early are still computed, as in
 t2t. The halting check reads one value on the host per step, so `torch.compile` will break the graph there.

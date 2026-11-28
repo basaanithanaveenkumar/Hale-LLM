@@ -1,4 +1,7 @@
-"""The sinusoidal timing signal of tensor2tensor (``common_attention.get_timing_signal_1d``)."""
+"""The sinusoidal timing signal of tensor2tensor (``common_attention.get_timing_signal_1d``).
+
+Algorithm from tensor2tensor (Apache-2.0), reimplemented in PyTorch.
+"""
 
 from __future__ import annotations
 

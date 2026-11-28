@@ -131,7 +131,7 @@ def test_the_halting_unit_starts_at_the_bias_and_is_a_sigmoid_of_a_dot_product()
     x = torch.randn(2, 3, 8)
     assert torch.allclose(unit(torch.zeros(2, 3, 8)), torch.full((2, 3), torch.sigmoid(torch.tensor(1.0)).item()))
     assert torch.allclose(unit(x), torch.sigmoid(x @ unit.weight + unit.bias))
-    assert float(unit.weight.abs().max()) <= math.sqrt(3 / 8)  # uniform_unit_scaling
+    assert float(unit.weight.detach().abs().max()) <= math.sqrt(3 / 8)  # uniform_unit_scaling
 
 
 def test_the_timing_signal_is_t2t_sines_then_cosines():
@@ -257,9 +257,10 @@ def test_the_parameter_count_does_not_depend_on_the_number_of_steps_except_the_s
 
 
 # ----------------------------------------------------------------------------- causality and determinism
+@pytest.mark.parametrize("ffn", ["mlp", "moe"])
 @pytest.mark.parametrize("position", ["timing", "model"])
-def test_a_position_never_sees_later_tokens_and_prefix_logits_do_not_change_when_tokens_are_appended(position):
-    model = _model(position=position, prelude=1, recurrent=1, coda=1).eval()
+def test_a_position_never_sees_later_tokens_and_prefix_logits_do_not_change_when_tokens_are_appended(position, ffn):
+    model = _model(position=position, prelude=1, recurrent=1, coda=1, ffn=ffn).eval()
     with torch.no_grad():
         model.backbone.halting.weight.mul_(0.3)
         model.backbone.halting.bias.fill_(-1.0)
@@ -273,9 +274,10 @@ def test_a_position_never_sees_later_tokens_and_prefix_logits_do_not_change_when
     assert torch.allclose(short, la[:, :5], atol=1e-5)
 
 
-def test_a_sequence_gives_the_same_logits_alone_or_in_a_batch_with_others():
+@pytest.mark.parametrize("ffn", ["mlp", "moe"])
+def test_a_sequence_gives_the_same_logits_alone_or_in_a_batch_with_others(ffn):
     """The batch keeps looping while any position runs; halted positions must not be affected by that."""
-    model = _model().eval()
+    model = _model(ffn=ffn).eval()
     ids = _ids(4, seed=11)
     with torch.no_grad():
         batched = model({"input_ids": ids})
@@ -315,7 +317,7 @@ def test_the_training_loss_is_nll_plus_ponder_plus_moe_balance_and_eval_is_plain
     nll = torch.nn.functional.cross_entropy(logits[:, :-1].reshape(-1, VOCAB), batch["labels"][:, :-1].reshape(-1))
     want = nll + m.ut_act_loss_weight * bb.ponder_cost + (m.moe_aux_loss_coef * bb.moe_balance_loss if ffn == "moe" else 0)
     assert torch.allclose(loss, want, atol=1e-5)
-    assert (float(bb.moe_balance_loss) > 0) == (ffn == "moe")
+    assert (float(bb.moe_balance_loss.detach()) > 0) == (ffn == "moe")
     model.eval()
     with torch.no_grad():
         assert torch.allclose(get_loss(VARIANT)(model, batch), torch.nn.functional.cross_entropy(
@@ -422,7 +424,7 @@ def test_a_few_training_steps_on_a_fixed_batch_lower_the_loss(ffn):
         loss = get_loss(VARIANT)(model, batch)
         loss.backward()
         optimizer.step()
-        losses.append(float(loss))
+        losses.append(float(loss.detach()))
     assert all(math.isfinite(x) for x in losses) and losses[-1] < 0.7 * losses[0]
 
 
@@ -450,3 +452,47 @@ def test_the_real_trainer_trains_the_ut_act_model_and_the_checkpoint_loads_back(
     state = torch.load(cfg.train.checkpoint_path, weights_only=False)["model_state_dict"]
     fresh = get_variant(cfg.variant)(vocab_size=state["backbone.token_emb.weight"].size(0), cfg=cfg)
     fresh.load_state_dict(state)
+
+
+def test_the_trainer_logs_the_plain_next_token_loss_as_ce_loss_not_the_ponder_term(tiny_tokenizer, tmp_path, monkeypatch):
+    """train/ce_loss must be the eval nll of the same batch and weights (ponder and MoE terms only in train/loss)."""
+    import hale_llm.training.lean_trainer as lean_trainer
+    from hale_llm.training.training_logger import TrainingLogger
+
+    cfg = _cfg(max_steps=4, ffn="moe")
+    cfg.train.steps, cfg.train.epochs, cfg.train.batch_size, cfg.train.lr = 3, None, 4, 3e-3
+    cfg.train.resume, cfg.train.log_every = False, 100
+    cfg.train.checkpoint_path = str(tmp_path / "run" / "model.pt")
+    cfg.train.lean.save_every, cfg.train.lean.eval_every, cfg.train.lean.keep_best = 0, 0, 0
+    cfg.train.lean.warmup_steps, cfg.train.lean.compile, cfg.train.lean.precision = 1, False, "fp32"
+    cfg.train.lean.accum_steps = 1
+    cfg.model.moe_router = "topk"  # deterministic routing: the train-mode and eval-mode forwards agree
+    cfg.data.source, cfg.data.n_overfit_copies = "overfit", 12
+    cfg.data.overfit_text = "the cat sat on the mat and the dog sat on the log"
+    cfg.set_context_window(16)
+
+    eval_nlls, logged = [], []
+
+    def loss_with_eval_nll(model, batch):
+        # Before the training forward (same weights, same batch): the eval loss is the plain nll.
+        model.eval()
+        with torch.no_grad():
+            eval_nlls.append(float(ut_act_loss(model, batch)))
+        model.train()
+        return ut_act_loss(model, batch)
+
+    original_log_step = TrainingLogger.log_step
+
+    def record(self, step, scalars):
+        logged.append(dict(scalars))
+        return original_log_step(self, step, scalars)
+
+    monkeypatch.setattr(lean_trainer, "get_loss", lambda name: loss_with_eval_nll)
+    monkeypatch.setattr(TrainingLogger, "log_step", record)
+    lean_trainer.train_lean(cfg, tokenizer=tiny_tokenizer)
+
+    assert len(logged) == len(eval_nlls) == 3
+    for scalars, nll in zip(logged, eval_nlls):
+        assert scalars["train/ce_loss"] == pytest.approx(nll, abs=1e-5)
+        assert scalars["train/loss"] > scalars["train/ce_loss"]  # the ponder (and balance) terms are in the optimised loss
+        assert scalars["train/ponder_cost"] >= 1.0 and 1.0 <= scalars["train/mean_ponder_steps"] <= 4.0

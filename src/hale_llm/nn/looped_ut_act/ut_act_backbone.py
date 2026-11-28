@@ -227,7 +227,7 @@ class UniversalTransformerACTBackbone(nn.Module):
         B, S, _ = x.shape
         tracker = ActHaltingTracker(B, S, self.threshold, self.max_steps, x.device)
         state = x  # [B, S, D]
-        previous = torch.zeros_like(x)  # [B, S, D]
+        previous = torch.zeros_like(x, dtype=torch.float32)  # [B, S, D], the ACT output, kept in float32
         balance = []
         # The bound is redundant with should_continue (every running position adds one update per step); it makes the
         # loop's length obviously finite.
@@ -243,13 +243,14 @@ class UniversalTransformerACTBackbone(nn.Module):
                 transformed = block(transformed, *mask_args)  # [B, S, D]
             balance.append(auxiliary_loss(self.recurrent))
             # 3. Fold this step into the output; positions that halted earlier have weight 0 and keep their output.
-            w = weights[..., None].to(transformed.dtype)  # [B, S, 1]
+            #    Mixed in float32 (t2t's precision), so bf16 autocast does not round the weights or the running output.
+            w = weights[..., None]  # [B, S, 1] float32
             if self.act_type == "accumulated":
-                previous = transformed * w + previous  # [B, S, D]  (t2t act_type "accumulated")
+                previous = transformed.float() * w + previous  # [B, S, D]  (t2t act_type "accumulated")
             else:
-                previous = transformed * w + previous * (1 - w)  # [B, S, D]
+                previous = transformed.float() * w + previous * (1 - w)  # [B, S, D]
             # 4. The next step starts from the block output of every position.
             state = transformed  # [B, S, D]
         self.ponder_cost = tracker.ponder_cost()  # scalar, differentiable through the remainders
         self.ponder_time = tracker.n_updates.detach()  # [B, S]
-        return previous, torch.stack(balance).mean()
+        return previous.to(x.dtype), torch.stack(balance).mean()

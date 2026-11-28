@@ -20,17 +20,24 @@ def ut_act_loss(model, batch: dict) -> torch.Tensor:
       steps (see ``UniversalTransformerACTBackbone._act_loop``), because the MoE layers overwrite theirs every call.
     """
     logits = model(batch)
-    loss = model_token_nll(
+    nll = model_token_nll(
         model,
         logits[:, :-1, :],
         batch["labels"][:, :-1],
         ignore_index=-100,
         reduction="mean",
     )
-    if not model.training:
-        return loss
     backbone = model.backbone
-    loss = loss + model.cfg.model.ut_act_loss_weight * backbone.ponder_cost
+    # The pieces for logging (detached). The trainer logs "ntp_loss" as train/ce_loss, so the ponder term does not leak
+    # into the next-token loss it reports.
+    model.loss_parts = {
+        "ntp_loss": nll.detach(),
+        "ponder_cost": backbone.ponder_cost.detach(),
+        "mean_ponder_steps": backbone.ponder_time.mean(),
+    }
+    if not model.training:
+        return nll
+    loss = nll + model.cfg.model.ut_act_loss_weight * backbone.ponder_cost
     if getattr(model, "uses_moe", False):
         loss = loss + model.cfg.model.moe_aux_loss_coef * backbone.moe_balance_loss
     return loss

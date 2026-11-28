@@ -1,4 +1,7 @@
-"""The ACT bookkeeping of the Universal Transformer: halting probabilities, remainders and update counts per position."""
+"""The ACT bookkeeping of the Universal Transformer: halting probabilities, remainders and update counts per position.
+
+Algorithm from tensor2tensor (Apache-2.0), reimplemented in PyTorch.
+"""
 
 from __future__ import annotations
 
