@@ -94,6 +94,13 @@ One decoder-only transformer. The blocks are pre-norm: `x + attention(norm(x))`,
 | `loop_eval_recurrence` | int | `mu_rec` | Looped variant: loops at validation and generation. |
 | `loop_decay_init` | float | `0.5` | Looped variant: initial `A_bar`, the state's decay per loop, strictly between 0 and 1. |
 | `loop_state_std` / `loop_state_seed` | float / int | `sqrt(2 / (5 d))` / `0` | Looped variant: std of the random initial state, and the seed of the fixed one used at evaluation. |
+| `moeut_group_size` | int | `2` | MoEUT variant (`autoregressive_moe_moeut`, [docs/looped_moeut.md](looped_moeut.md)): `G`, distinct layers per group; the group runs `n_layers / G` times, so `n_layers` must be a multiple of it. |
+| `moeut_ff_n_experts` / `moeut_ff_expert_size` / `moeut_ff_k` | int | `64` / `128` / `8` | MoEUT: sigma-MoE experts per layer, hidden width of each, experts per token (`ffn_type: moe`). |
+| `moeut_att_n_experts` / `moeut_att_k` | int | `8` / `2` | MoEUT: SwitchHead value/output experts per head and experts per head per token. `1` = dense attention with an output gate. `ffn_type: mlp` always uses 1. |
+| `moeut_ff_expert_dropout` / `moeut_att_expert_dropout` | float | `0.0` | MoEUT: chance of dropping each expert from the selection in training (not used in the paper). |
+| `moeut_head_dim` | int \| null | `d_model / n_heads` | MoEUT: width of each head's Q/K/V. |
+| `moeut_rope_fraction` | float | `0.5` | MoEUT: share of each head's channels that RoPE rotates. |
+| `moeut_ffn_entropy_reg` / `moeut_att_entropy_reg` | float | `0.01` / `0.001` | MoEUT: weights (gamma, delta) of the entropy balancing losses of sigma-MoE and SwitchHead. They replace `moe_aux_loss_coef` for this variant. |
 | `mtp_offset_remainder` | `balanced` \| `random` | `balanced` | When the global batch `G` (= batch x accum x ranks) is not a multiple of `mtp_depth`, who gets the extra sequences: the least-used offsets (totals stay within 1) or a fresh random subset. |
 | `mtp_loss_reduction` | `sum` \| `mean` \| null | `null` | How the offset (or depth) losses are combined: `sum` = `L_1 + ... + L_N`, `mean` divides by their number. `null` = `sum` for offset-conditioned MTP, `mean` (DeepSeek's `1/D`) for the chained depths. |
 | `mtp_draft_tokens` | int | `1` | Tokens drafted per speculative-decoding round, `1..mtp_depth`, in both modes. Never changes the output, only the speed. |

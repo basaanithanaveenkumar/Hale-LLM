@@ -1,0 +1,30 @@
+# MoEUT (Csordas et al. 2024, arXiv 2405.16039; docs/looped_moeut.md) on the nano model: a group of G = 2 distinct
+# layers (A, B) applied 4 times as A B A B A B A B, so the effective depth is n_layers = 8 for the parameters of 2
+# layers. Every layer has a sigma-MoE feed-forward and SwitchHead attention, with peri-layernorm.
+# Sizes are chosen here (the paper's smallest model is 44M): about the parameter count of autoregressive_moe/nano.
+inherits: ../autoregressive_moe/nano.yaml
+variant: autoregressive_moe_moeut
+
+model:
+  ffn_type: moe                   # moe = sigma-MoE + SwitchHead (MoEUT) | mlp = dense FFN + dense gated attention
+  dropout: 0.0                    # "None of our models uses dropout" (paper Sec. 3)
+  tie_embeddings: false           # the official MoEUTLM has a separate output head (with a bias)
+  # n_layers: 8                   # effective depth = moeut_group_size x repeats (inherited)
+  moeut_group_size: 2             # G: distinct layers per group (the paper's G = 2 for models under 300M)
+  moeut_ff_n_experts: 96          # sigma-MoE experts per layer
+  moeut_ff_expert_size: 128       # the paper's d_expert = 128
+  moeut_ff_k: 8                   # experts per token
+  moeut_ff_expert_dropout: 0.0    # not used in the paper
+  moeut_att_n_experts: 8          # SwitchHead experts per head (the 44M model uses 8); 1 = dense attention + gate
+  moeut_att_k: 2                  # K_A = 2 (paper)
+  moeut_att_expert_dropout: 0.0   # not used in the paper
+  # moeut_head_dim: null          # d_head; null = d_model / n_heads = 48
+  moeut_rope_fraction: 0.5        # RoPE on half of every head's channels (official rotate_fraction)
+  moeut_ffn_entropy_reg: 0.01     # gamma (paper)
+  moeut_att_entropy_reg: 0.001    # delta (paper)
+  # ffn_activation: gelu          # used only by ffn_type: mlp (sigma-MoE experts are ReLU, as in the paper)
+
+experiment:
+  enabled: true
+  root: data/experiments
+  name: autoregressive_moe_moeut_nano

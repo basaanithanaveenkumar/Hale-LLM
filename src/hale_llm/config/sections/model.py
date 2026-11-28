@@ -65,6 +65,23 @@ class ModelConfig(StrictModel):
     loop_state_std: float | None = None  # std of the random initial state h_0; None = sqrt(2 / (5 d_model)) ("like-init")
     loop_state_seed: int = 0  # seed of the fixed initial state used at evaluation
 
+    # MoEUT (variant `autoregressive_moe_moeut`, Csordas et al. 2024, "MoEUT: Mixture-of-Experts Universal Transformers",
+    # arXiv 2405.16039, docs/looped_moeut.md): a group of G distinct layers repeated n_layers / G times, with sigma-MoE
+    # feed-forwards and SwitchHead attention (ffn_type: moe) or a dense FFN and dense gated attention (ffn_type: mlp).
+    # Defaults are the official code's (github.com/robertcsordas/moeut, MoEUTLM) where it has one.
+    moeut_group_size: int = 2  # G: distinct layers per group; n_layers must be a multiple of it
+    moeut_ff_n_experts: int = 64  # sigma-MoE experts per layer (no default in the code; chosen per model size)
+    moeut_ff_expert_size: int = 128  # hidden width of each sigma-MoE expert
+    moeut_ff_k: int = 8  # sigma-MoE experts active per token
+    moeut_ff_expert_dropout: float = 0.0  # drop experts from the selection while training (not used in the paper)
+    moeut_att_n_experts: int = 8  # SwitchHead value/output experts per head; 1 = dense attention with an output gate
+    moeut_att_k: int = 2  # SwitchHead experts active per head
+    moeut_att_expert_dropout: float = 0.0  # as moeut_ff_expert_dropout, for the attention experts
+    moeut_head_dim: int | None = None  # d_head of Q/K/V; None = d_model // n_heads
+    moeut_rope_fraction: float = 0.5  # share of each head's channels that RoPE rotates (the code's rotate_fraction)
+    moeut_ffn_entropy_reg: float = 0.01  # gamma: weight of the sigma-MoE entropy balancing loss
+    moeut_att_entropy_reg: float = 0.001  # delta: weight of the SwitchHead entropy balancing loss
+
     # Offset-conditioned MTP (off by default = the DeepSeek-V3 depths above). With it on, ONE MTP module replaces the `mtp_depth`
     # chained depths, and every training step each sequence gets an offset n in 1..mtp_depth (so `mtp_depth` is the number
     # of offsets, N). At position t the module reads the trunk state h(t), the real token x(t+n) and a learned embedding of n,
@@ -126,6 +143,7 @@ class ModelConfig(StrictModel):
             raise ValueError(f"loop_mean_backprop={self.loop_mean_backprop} must be at least 1")
         if not 0.0 < self.loop_decay_init < 1.0:
             raise ValueError(f"loop_decay_init={self.loop_decay_init} must be strictly between 0 and 1")
+        self._check_moeut()
         if self.mtp_depth < 1:
             raise ValueError(f"mtp_depth={self.mtp_depth} must be at least 1")
         if self.mtp_loss_weight < 0 or (self.mtp_loss_weight_final is not None and self.mtp_loss_weight_final < 0):
@@ -147,6 +165,33 @@ class ModelConfig(StrictModel):
         if self.mtp_d_ff is not None and self.mtp_d_ff < 1:
             raise ValueError(f"mtp_d_ff={self.mtp_d_ff} must be at least 1")
         return self
+
+    def _check_moeut(self) -> None:
+        """Validate the ``moeut_*`` block (MoEUT variant).
+
+        Only checks that hold for every variant live here; the ones that depend on ``n_layers`` or the head width
+        (``n_layers % moeut_group_size``, the number of rotated channels) are made by ``MoEUTBackbone``, so a config
+        of another variant with, say, an odd ``n_layers`` is not rejected for a model it does not build.
+        """
+        for name in ("moeut_group_size", "moeut_ff_n_experts", "moeut_ff_expert_size", "moeut_ff_k",
+                     "moeut_att_n_experts", "moeut_att_k"):
+            if getattr(self, name) < 1:
+                raise ValueError(f"{name}={getattr(self, name)} must be at least 1")
+        if self.moeut_ff_k > self.moeut_ff_n_experts:
+            raise ValueError(f"moeut_ff_k={self.moeut_ff_k} cannot exceed moeut_ff_n_experts={self.moeut_ff_n_experts}")
+        if self.moeut_att_n_experts > 1 and self.moeut_att_k > self.moeut_att_n_experts:
+            raise ValueError(
+                f"moeut_att_k={self.moeut_att_k} cannot exceed moeut_att_n_experts={self.moeut_att_n_experts}"
+            )
+        for name in ("moeut_ff_expert_dropout", "moeut_att_expert_dropout"):
+            if not 0.0 <= getattr(self, name) < 1.0:
+                raise ValueError(f"{name}={getattr(self, name)} must be in [0, 1)")
+        if self.moeut_head_dim is not None and self.moeut_head_dim < 2:
+            raise ValueError(f"moeut_head_dim={self.moeut_head_dim} must be at least 2")
+        if not 0.0 < self.moeut_rope_fraction <= 1.0:
+            raise ValueError(f"moeut_rope_fraction={self.moeut_rope_fraction} must be in (0, 1]")
+        if self.moeut_ffn_entropy_reg < 0 or self.moeut_att_entropy_reg < 0:
+            raise ValueError("moeut_ffn_entropy_reg and moeut_att_entropy_reg cannot be negative")
 
     def mtp_reduction(self) -> str:
         """``"sum"`` or ``"mean"``: ``mtp_loss_reduction``, or the mode's default when it is None."""

@@ -10,7 +10,7 @@ from torch import nn
 # transforms: lookup tables (token embeddings, tied output head, learned positions) and
 # the MoE routers, the looped model's injection (A, Delta, B) and readout matrices, which are trained with AdamW (as in the Parcae paper). Whole segments are matched, because the
 # attention heads live under ``heads.<i>`` and must stay on Muon.
-_NON_HIDDEN_SEGMENTS = frozenset({"token_emb", "lm_head", "positional", "gate", "noise_gate", "offset_emb", "injection", "readout"})
+_NON_HIDDEN_SEGMENTS = frozenset({"token_emb", "lm_head", "positional", "gate", "noise_gate", "offset_emb", "injection", "readout", "expert_selection"})
 
 
 def is_hidden_matrix(name: str, param: nn.Parameter) -> bool:
