@@ -27,7 +27,9 @@ class LinearSelector:
         owners = Counter(id(p) for _, p in model.named_parameters(remove_duplicate=False))
         chosen: list[str] = []
         for name, module in model.named_modules():
-            if type(module) is not nn.Linear:  # exact type: never re-wrap an already converted layer
+            if (
+                type(module) is not nn.Linear
+            ):  # exact type: never re-wrap an already converted layer
                 continue
             reason = self._skip_reason(name, module, owners)
             if reason:
@@ -40,7 +42,9 @@ class LinearSelector:
         if any(pattern in name for pattern in self.skip_modules):
             return "listed in skip_modules"
         if linear.in_features % self.alignment or linear.out_features % self.alignment:
-            return f"{linear.in_features}x{linear.out_features} is not a multiple of {self.alignment}"
+            return (
+                f"{linear.in_features}x{linear.out_features} is not a multiple of {self.alignment}"
+            )
         if any(owners[id(p)] > 1 for p in linear.parameters(recurse=False)):
             return "its weight is shared with another module"
         return None

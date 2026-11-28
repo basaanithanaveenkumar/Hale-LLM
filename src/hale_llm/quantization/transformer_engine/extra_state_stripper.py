@@ -30,10 +30,14 @@ class ExtraStateStripper:
         module.register_load_state_dict_post_hook(self._forgive_absent)
 
     @staticmethod
-    def _drop_on_save(module: nn.Module, state_dict: dict, prefix: str, local_metadata: Any) -> None:
+    def _drop_on_save(
+        module: nn.Module, state_dict: dict, prefix: str, local_metadata: Any
+    ) -> None:
         state_dict.pop(prefix + _EXTRA_STATE, None)
 
-    def _note_absent(self, module, state_dict, prefix, local_metadata, strict, missing, unexpected, errors) -> None:
+    def _note_absent(
+        self, module, state_dict, prefix, local_metadata, strict, missing, unexpected, errors
+    ) -> None:
         # Only the pre hook sees this module's prefix, so remember the full key here.
         key = prefix + _EXTRA_STATE
         if key not in state_dict:

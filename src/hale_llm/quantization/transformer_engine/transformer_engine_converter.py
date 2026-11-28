@@ -29,7 +29,9 @@ class TransformerEngineConverter(LowPrecisionConverter):
     #: Dimensions of a swapped linear must be multiples of this.
     alignment: int = 16
 
-    def __init__(self, skip_modules: list[str] | None = None, api: TransformerEngineApi | None = None) -> None:
+    def __init__(
+        self, skip_modules: list[str] | None = None, api: TransformerEngineApi | None = None
+    ) -> None:
         self.skip_modules = list(skip_modules or [])
         self.api = api or TransformerEngineApi()
         self._recipe: Any = None  # built lazily: constructing a recipe needs TE
@@ -53,7 +55,12 @@ class TransformerEngineConverter(LowPrecisionConverter):
         # Step 2: swap them, copying weights and hiding TE's _extra_state from checkpoints.
         LinearSwapper(self.api.pytorch()).swap(model, names)
         n_linear = sum(type(m) is nn.Linear for m in model.modules())
-        logger.info("{}: {} linear layers on Transformer Engine, {} kept in high precision", self.name, len(names), n_linear)
+        logger.info(
+            "{}: {} linear layers on Transformer Engine, {} kept in high precision",
+            self.name,
+            len(names),
+            n_linear,
+        )
         if not names:
             logger.warning("{}: no linear layer was eligible, the recipe has no effect", self.name)
         return model

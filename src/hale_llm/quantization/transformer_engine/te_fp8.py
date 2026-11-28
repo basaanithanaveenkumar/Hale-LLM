@@ -10,7 +10,9 @@ from loguru import logger
 from hale_llm.quantization.registry import register_low_precision
 from hale_llm.quantization.transformer_engine.capability_check import CapabilityCheck
 from hale_llm.quantization.transformer_engine.transformer_engine_api import TransformerEngineApi
-from hale_llm.quantization.transformer_engine.transformer_engine_converter import TransformerEngineConverter
+from hale_llm.quantization.transformer_engine.transformer_engine_converter import (
+    TransformerEngineConverter,
+)
 
 # scaling option -> (recipe class, TE probe, hardware, as reported by TE's own checks)
 _SCALINGS = {
@@ -30,14 +32,19 @@ class TeFp8(TransformerEngineConverter):
     """
 
     def __init__(
-        self, skip_modules: list[str] | None = None, scaling: str = "current", api: TransformerEngineApi | None = None
+        self,
+        skip_modules: list[str] | None = None,
+        scaling: str = "current",
+        api: TransformerEngineApi | None = None,
     ) -> None:
         if scaling not in _SCALINGS:
             raise ValueError(f"te_fp8 scaling must be one of {sorted(_SCALINGS)}, got {scaling!r}")
         super().__init__(skip_modules, api)
         self.scaling = scaling
         if scaling == "delayed":
-            logger.warning("te_fp8 scaling=delayed: Transformer Engine does not support it under torch.compile")
+            logger.warning(
+                "te_fp8 scaling=delayed: Transformer Engine does not support it under torch.compile"
+            )
 
     def capability(self) -> CapabilityCheck:
         """FP8 per-tensor needs SM89+; block scaling needs SM90+ (TE's probe has the details)."""

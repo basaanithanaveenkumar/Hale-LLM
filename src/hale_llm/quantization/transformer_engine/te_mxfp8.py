@@ -7,7 +7,9 @@ from typing import Any
 
 from hale_llm.quantization.registry import register_low_precision
 from hale_llm.quantization.transformer_engine.capability_check import CapabilityCheck
-from hale_llm.quantization.transformer_engine.transformer_engine_converter import TransformerEngineConverter
+from hale_llm.quantization.transformer_engine.transformer_engine_converter import (
+    TransformerEngineConverter,
+)
 
 
 @register_low_precision("te_mxfp8")

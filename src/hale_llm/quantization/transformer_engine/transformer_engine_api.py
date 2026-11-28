@@ -50,4 +50,6 @@ class TransformerEngineApi:
             return importlib.import_module(name)
         # OSError: TE is installed but its CUDA libraries fail to load (wrong driver / toolkit).
         except (ImportError, OSError) as error:
-            raise LowPrecisionUnavailableError(f"{_INSTALL_HINT} (import of {name} failed: {error})") from error
+            raise LowPrecisionUnavailableError(
+                f"{_INSTALL_HINT} (import of {name} failed: {error})"
+            ) from error

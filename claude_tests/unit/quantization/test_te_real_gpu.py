@@ -23,13 +23,16 @@ def _converter_or_skip(factory):
 
 
 @pytest.mark.parametrize(
-    "factory", [TeFp8, lambda: TeFp8(scaling="delayed"), lambda: TeFp8(scaling="block"), TeMxfp8, TeNvfp4]
+    "factory",
+    [TeFp8, lambda: TeFp8(scaling="delayed"), lambda: TeFp8(scaling="block"), TeMxfp8, TeNvfp4],
 )
 def test_real_te_trains_and_keeps_plain_state_dict_keys(factory):
     converter = _converter_or_skip(factory)
     torch.manual_seed(0)
     plain = nn.Sequential(nn.Linear(128, 256), nn.GELU(), nn.Linear(256, 128)).cuda()
-    model = converter.convert(nn.Sequential(nn.Linear(128, 256), nn.GELU(), nn.Linear(256, 128)).cuda())
+    model = converter.convert(
+        nn.Sequential(nn.Linear(128, 256), nn.GELU(), nn.Linear(256, 128)).cuda()
+    )
     assert type(model[0]) is not nn.Linear
     # The invariant: same keys, strict round trip both ways.
     assert list(model.state_dict()) == list(plain.state_dict())

@@ -38,4 +38,6 @@ class CapabilityCheck:
             )
         available, reason = probe(return_reason=True)
         if not available:
-            raise LowPrecisionUnavailableError(f"{self.label} is unavailable here ({self.requirement}): {reason}")
+            raise LowPrecisionUnavailableError(
+                f"{self.label} is unavailable here ({self.requirement}): {reason}"
+            )

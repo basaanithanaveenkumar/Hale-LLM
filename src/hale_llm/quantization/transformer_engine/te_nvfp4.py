@@ -10,7 +10,9 @@ from loguru import logger
 from hale_llm.quantization.registry import register_low_precision
 from hale_llm.quantization.transformer_engine.capability_check import CapabilityCheck
 from hale_llm.quantization.transformer_engine.transformer_engine_api import TransformerEngineApi
-from hale_llm.quantization.transformer_engine.transformer_engine_converter import TransformerEngineConverter
+from hale_llm.quantization.transformer_engine.transformer_engine_converter import (
+    TransformerEngineConverter,
+)
 
 
 @register_low_precision("te_nvfp4")
@@ -24,7 +26,9 @@ class TeNvfp4(TransformerEngineConverter):
     # 32 is our conservative pick (NVFP4 blocks are 16 wide, 2D weight blocks 16x16).
     alignment = 32
 
-    def __init__(self, skip_modules: list[str] | None = None, api: TransformerEngineApi | None = None) -> None:
+    def __init__(
+        self, skip_modules: list[str] | None = None, api: TransformerEngineApi | None = None
+    ) -> None:
         super().__init__(skip_modules, api)
         logger.warning("te_nvfp4 is experimental: compare the loss with a bf16 run")
 

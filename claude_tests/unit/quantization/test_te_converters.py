@@ -69,14 +69,36 @@ def _fake_te(available=True, new_autocast=True):
     if new_autocast:
         pytorch.autocast = autocast
     pytorch.fp8_autocast = fp8_autocast
-    for probe in ("is_fp8_available", "is_fp8_block_scaling_available", "is_mxfp8_available", "is_nvfp4_available"):
-        setattr(pytorch, probe, lambda return_reason=False: (available, "" if available else "Device compute capability 8.0 too old"))
+    for probe in (
+        "is_fp8_available",
+        "is_fp8_block_scaling_available",
+        "is_mxfp8_available",
+        "is_nvfp4_available",
+    ):
+        setattr(
+            pytorch,
+            probe,
+            lambda return_reason=False: (
+                available,
+                "" if available else "Device compute capability 8.0 too old",
+            ),
+        )
     recipe.Format = types.SimpleNamespace(HYBRID="HYBRID", E4M3="E4M3")
-    for name in ("DelayedScaling", "Float8CurrentScaling", "Float8BlockScaling", "MXFP8BlockScaling", "NVFP4BlockScaling"):
+    for name in (
+        "DelayedScaling",
+        "Float8CurrentScaling",
+        "Float8BlockScaling",
+        "MXFP8BlockScaling",
+        "NVFP4BlockScaling",
+    ):
         setattr(recipe, name, _recipe_class(name))
     root.pytorch, root.common, common.recipe = pytorch, common, recipe
-    return {"transformer_engine": root, "transformer_engine.pytorch": pytorch,
-            "transformer_engine.common": common, "transformer_engine.common.recipe": recipe}
+    return {
+        "transformer_engine": root,
+        "transformer_engine.pytorch": pytorch,
+        "transformer_engine.common": common,
+        "transformer_engine.common.recipe": recipe,
+    }
 
 
 @pytest.fixture
@@ -231,9 +253,14 @@ def test_check_supported_passes_te_reason_on_an_old_gpu(monkeypatch):
 
 def test_build_passes_options_and_skip_modules(te):
     converter = build_low_precision(
-        LowPrecisionConfig(recipe="te_fp8", skip_modules=["router"], options={"scaling": "block"}), "cuda"
+        LowPrecisionConfig(recipe="te_fp8", skip_modules=["router"], options={"scaling": "block"}),
+        "cuda",
     )
-    assert isinstance(converter, TeFp8) and converter.scaling == "block" and converter.skip_modules == ["router"]
+    assert (
+        isinstance(converter, TeFp8)
+        and converter.scaling == "block"
+        and converter.skip_modules == ["router"]
+    )
 
 
 @pytest.mark.parametrize("path", ["te_fp8", "te_mxfp8", "te_nvfp4"])
@@ -249,7 +276,14 @@ def test_a_tiny_looped_moe_model_trains_one_step_with_the_fake(te):
     cfg = load_config("configs/low_precision/te_fp8.yaml")
     cfg.set_context_window(16)
     m = cfg.model
-    m.d_model, m.n_heads, m.d_ff, m.dropout, m.moe_hidden_dim, m.moe_router = 32, 4, 64, 0.0, 48, "topk"
+    m.d_model, m.n_heads, m.d_ff, m.dropout, m.moe_hidden_dim, m.moe_router = (
+        32,
+        4,
+        64,
+        0.0,
+        48,
+        "topk",
+    )
     m.n_layers, m.loop_prelude_layers, m.loop_recurrent_layers, m.loop_coda_layers = 3, 1, 1, 1
     m.loop_mean_recurrence, m.loop_sampling = 2, "fixed"
     torch.manual_seed(0)
@@ -262,7 +296,12 @@ def test_a_tiny_looped_moe_model_trains_one_step_with_the_fake(te):
 
     ids = torch.randint(0, 40, (2, 16), generator=torch.Generator().manual_seed(1))
     labels = torch.cat([ids[:, 1:], torch.full((2, 1), -100)], dim=1)
-    batch = {"input_ids": ids, "attention_mask": torch.ones_like(ids), "labels": labels, "pad_token_id": None}
+    batch = {
+        "input_ids": ids,
+        "attention_mask": torch.ones_like(ids),
+        "labels": labels,
+        "pad_token_id": None,
+    }
     optimizer = torch.optim.AdamW(model.parameters(), lr=1e-2)
     te_linear = next(mod for mod in model.modules() if isinstance(mod, _FakeTeLinear))
     before = te_linear.weight.detach().clone()
