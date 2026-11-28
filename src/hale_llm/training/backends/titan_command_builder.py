@@ -5,6 +5,7 @@ from __future__ import annotations
 import sys
 
 from hale_llm.config.sections.titan import TitanConfig
+from hale_llm.training.backends.titan_low_precision_recipes import TorchTitanLowPrecisionRecipes
 
 
 class TorchTitanCommandBuilder:
@@ -17,13 +18,21 @@ class TorchTitanCommandBuilder:
                  -m torchtitan.train --module MODULE --config CONFIG [options]
 
     Only the pure command construction lives here, so it can be unit-tested without a GPU.
+    ``CONFIG`` comes from ``recipes``, which swaps in the MXFP8/NVFP4 recipe when
+    ``low_precision`` asks for one.
     """
 
-    def __init__(self, settings: TitanConfig, num_gpus: int) -> None:
+    def __init__(
+        self,
+        settings: TitanConfig,
+        num_gpus: int,
+        recipes: TorchTitanLowPrecisionRecipes | None = None,
+    ) -> None:
         if num_gpus < 1:
             raise ValueError(f"num_gpus must be >= 1, got {num_gpus}")
         self._settings = settings
         self._num_gpus = num_gpus
+        self._recipes = recipes or TorchTitanLowPrecisionRecipes()
 
     def build(self) -> list[str]:
         s = self._settings
@@ -37,7 +46,7 @@ class TorchTitanCommandBuilder:
             "--tee", "3",
             "-m", "torchtitan.train",
             "--module", s.module,
-            "--config", s.config,
+            "--config", self._recipes.resolve(s),
         ]
         if s.output_dir:
             command += ["--output-dir", s.output_dir]
