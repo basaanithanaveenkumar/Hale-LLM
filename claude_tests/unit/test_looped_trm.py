@@ -146,6 +146,13 @@ def test_eval_logits_equal_the_hand_written_pseudocode(steps):
         assert torch.allclose(model({"input_ids": ids}), _reference_logits(model, ids, steps), atol=1e-5)
 
 
+@pytest.mark.parametrize("steps", [0, -1])
+def test_a_non_positive_number_of_supervision_steps_is_refused(steps):
+    model = _model().eval()
+    with torch.no_grad(), pytest.raises(ValueError, match="supervision_steps"):
+        model({"input_ids": _ids(), "supervision_steps": steps})
+
+
 def test_supervision_steps_in_the_batch_override_the_evaluation_depth():
     model = _model(n_sup=2).eval()
     ids = _ids()
@@ -179,23 +186,28 @@ def test_the_carry_is_detached_between_supervision_steps():
     assert seen == [(False, False)] * (model.backbone.recursions * 3)
 
 
-def test_the_deep_supervision_gradient_equals_one_backward_per_step_as_in_the_pseudocode():
-    """Paper Fig. 3 with one optimizer step: the sum of per-step backwards == our (checkpointed) single backward."""
+@pytest.mark.parametrize("ffn", ["mlp", "moe"])
+def test_the_deep_supervision_gradient_equals_one_backward_per_step_as_in_the_pseudocode(ffn):
+    """Paper Fig. 3 with one optimizer step: the sum of plain per-step backwards == our (checkpointed) single backward."""
     n_sup = 3
-    model = _model(n_sup=n_sup).train()  # halting bias -5 and no exploration: no position halts early
+    model = _model(ffn=ffn, n_sup=n_sup).train()  # halting bias -5 and no exploration: no position halts early
     batch = _batch(_ids(seed=2))
     get_loss(VARIANT)(model, batch).backward()
     got = {k: p.grad.clone() for k, p in model.named_parameters() if p.grad is not None}
 
-    reference = _model(n_sup=n_sup).train()
+    reference = _model(ffn=ffn, n_sup=n_sup).train()
     reference.load_state_dict(model.state_dict())
     bb, labels = reference.backbone, batch["labels"]
     positions = torch.arange(S)
+
+    balance_calls = []  # MoE balancing loss of every gradient-recording call of the current step
 
     def net(state, injection):
         h = state + injection
         for block in bb.net.layers:
             h = block(h, positions, torch.zeros(3, S, dtype=torch.bool), None)
+        if torch.is_grad_enabled():
+            balance_calls.append(auxiliary_loss(bb.net))
         return h
 
     def latent(x, y, z):
@@ -211,12 +223,16 @@ def test_the_deep_supervision_gradient_equals_one_backward_per_step_as_in_the_ps
         with torch.no_grad():
             for _ in range(bb.recursions - 1):
                 y, z = latent(x, y, z)
+        balance_calls.clear()
         y, z = latent(x, y, z)
         logits, q = bb.lm_head(y), bb.halting.gate(y).squeeze(-1)
         valid = labels != -100
         ce = F.cross_entropy(logits[valid], labels[valid])
         bce = F.binary_cross_entropy_with_logits(q[valid], (logits.argmax(-1) == labels)[valid].float())
-        ((ce + 0.5 * bce) / n_sup).backward()  # one backward per supervision step
+        step_loss = ce + 0.5 * bce
+        if ffn == "moe":
+            step_loss = step_loss + reference.cfg.model.moe_aux_loss_coef * torch.stack(balance_calls).mean()
+        (step_loss / n_sup).backward()  # one plain backward per supervision step
         y, z = y.detach(), z.detach()
     want = {k: p.grad.clone() for k, p in reference.named_parameters() if p.grad is not None}
     assert got.keys() == want.keys()
@@ -281,21 +297,34 @@ def test_evaluation_never_halts_and_ignores_the_halting_head():
 
 
 # ----------------------------------------------------------------------------- causality and determinism
-def test_a_position_never_sees_later_tokens():
-    model = _model(n_sup=2).eval()
+def _assert_same_past(ffn, before, after, dense_atol):
+    """The past is unchanged, to float rounding. Dense: ``dense_atol`` (1e-6 at equal shapes; 1e-5 when the length
+    changes, since attention kernels of another shape round differently and 2 x 21 post-norm passes amplify it). MoE:
+    each expert sees a different token set when the text changes, so matmul shapes and summation order change (observed
+    ~5e-5); a real leak moves logits by O(1), so MoE uses a loose atol AND identical argmax at every position."""
+    assert torch.equal(before.argmax(-1), after.argmax(-1))
+    atol = dense_atol if ffn == "mlp" else 1e-3
+    assert torch.allclose(before, after, atol=atol), float((before - after).abs().max())
+
+
+@pytest.mark.parametrize("ffn", ["mlp", "moe"])
+def test_a_position_never_sees_later_tokens(ffn):
+    model = _model(ffn=ffn, n_sup=2).eval()
     a = _ids(2, seed=3)
     b = a.clone()
     b[:, 7:] = (b[:, 7:] + 1) % VOCAB
     with torch.no_grad():
         la, lb = model({"input_ids": a}), model({"input_ids": b})
-    assert torch.allclose(la[:, :7], lb[:, :7], atol=1e-5) and not torch.allclose(la[:, 8:], lb[:, 8:])
+    _assert_same_past(ffn, la[:, :7], lb[:, :7], dense_atol=1e-6)
+    assert (la[:, 8:] - lb[:, 8:]).abs().max() > 1e-2  # the future really changed the later logits
 
 
-def test_the_logits_of_a_prefix_do_not_change_when_tokens_are_appended():
-    model = _model(n_sup=2).eval()
+@pytest.mark.parametrize("ffn", ["mlp", "moe"])
+def test_the_logits_of_a_prefix_do_not_change_when_tokens_are_appended(ffn):
+    model = _model(ffn=ffn, n_sup=2).eval()
     ids = _ids(1, seed=4)
     with torch.no_grad():
-        assert torch.allclose(model({"input_ids": ids[:, :6]}), model({"input_ids": ids})[:, :6], atol=1e-5)
+        _assert_same_past(ffn, model({"input_ids": ids[:, :6]}), model({"input_ids": ids})[:, :6], dense_atol=1e-5)
 
 
 def test_evaluation_is_deterministic():
