@@ -1,0 +1,19 @@
+# FP8 training with torchao.float8 (TorchTitan's float8 converter) on the looped MoE nano model.
+# Needs an NVIDIA GPU with compute capability 8.9+ (L4, L40S, RTX 4090, H100, B200) and the lowp extra:
+#   uv sync --extra lowp
+# Every linear whose widths are multiples of 16 runs its matmuls in FP8; the head (skip_modules) and
+# the 4-way routers stay in bf16. Weights and checkpoints stay high precision. See docs/low_precision_torchao.md.
+inherits: ../autoregressive_moe_looped/nano.yaml
+device: cuda                      # nano.yaml targets mps, which has no FP8 kernels
+
+train:
+  lean:
+    precision: bf16               # everything outside the converted linears runs under bf16 autocast
+    low_precision:
+      recipe: torchao_fp8
+      skip_modules: [lm_head]
+      options:
+        recipe: tensorwise        # tensorwise (fastest) | rowwise (a scale per row, more accurate)
+
+experiment:
+  name: autoregressive_moe_looped_nano_torchao_fp8
