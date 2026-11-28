@@ -17,11 +17,12 @@ on one device needs, so you can follow a whole run from top to bottom:
 Every registered variant works because the loss comes from the loss registry.
 
 Settings live under ``train.lean`` in the YAML (accum_steps, warmup_steps, warmdown_frac,
-eval_every, eval_batches, save_every, keep_best, best_by, precision, compile).
+eval_every, eval_batches, save_every, keep_best, best_by, precision, compile, low_precision).
 """
 
 from __future__ import annotations
 
+import contextlib
 import math
 import time
 from pathlib import Path
@@ -38,6 +39,7 @@ from hale_llm.runtime import move_batch_to_device
 from hale_llm.dataloader.data_module import DataModule
 from hale_llm.nn.moe import auxiliary_loss
 from hale_llm.optim import build_optimizer
+from hale_llm.quantization import build_low_precision
 from hale_llm.utils.device import get_device
 from hale_llm.training.duration import format_duration
 from hale_llm.training.run_timer import RunTimer
@@ -147,6 +149,13 @@ def train_lean(cfg: RunConfig, tokenizer=None, on_step: Callable[[int], None] | 
     torch.manual_seed(cfg.train.seed)
     device = get_device(cfg.device)
     precision = MixedPrecision.from_setting(lean.precision, device)  # fp32 | bf16 | fp16 (+ loss scaling)
+    low_precision = build_low_precision(lean.low_precision, device)  # FP8 / FP4 linears; "none" by default
+
+    @contextlib.contextmanager
+    def forward_context():
+        # Autocast for the elementwise ops, plus whatever the FP8 / FP4 backend needs around a forward.
+        with precision.autocast(), low_precision.forward_context():
+            yield
     # 1b. The resume checkpoint lives next to the final one. A run that already finished is not redone.
     resume = ResumeCheckpoint(Path(cfg.train.checkpoint_path).parent)
     finished_at = resume.completed_step() if cfg.train.resume else None
@@ -180,6 +189,8 @@ def train_lean(cfg: RunConfig, tokenizer=None, on_step: Callable[[int], None] | 
     # 3. Model. Keep a handle on the plain module: a compiled wrapper renames the
     #    state-dict keys, and checkpoints must stay loadable by hale-llm-chat.
     model = get_variant(cfg.variant)(vocab_size=len(data.tokenizer), cfg=cfg).to(device)
+    # 3a. FP8 / FP4: swap eligible nn.Linear layers in place (state-dict keys stay the same).
+    model = low_precision.convert(model)
     loss_fn = get_loss(cfg.variant)
     plain_model = model
     if compile_model:
@@ -261,7 +272,7 @@ def train_lean(cfg: RunConfig, tokenizer=None, on_step: Callable[[int], None] | 
     with TrainingLogger(cfg, purge_from_step=start_step + 1 if resumed else None) as tb:
         tb.log_run_start(cfg, plain_model, total_steps, n_windows)
         if eval_every and not resumed:  # the untrained model's validation loss is the starting point of the curve
-            with precision.autocast():
+            with forward_context():
                 tb.log_validation(0, validation_loss(model, loss_fn, val_loader, device, eval_batches))
 
         for step in range(start_step, total_steps):
@@ -296,7 +307,7 @@ def train_lean(cfg: RunConfig, tokenizer=None, on_step: Callable[[int], None] | 
             part_sums: dict[str, torch.Tensor] = {}  # pieces of the loss a model reports (e.g. MTP), averaged the same way
             for _ in range(accum):
                 batch = move_batch_to_device(next(train_batches), device)
-                with precision.autocast():
+                with forward_context():
                     loss = loss_fn(model, batch) / accum
                 precision.backward(loss)  # fp16: the loss is scaled up first
                 step_loss += loss.item()
@@ -357,14 +368,14 @@ def train_lean(cfg: RunConfig, tokenizer=None, on_step: Callable[[int], None] | 
                     scalars["train/tokens_per_sec"], time.time() - started,
                 )
             if eval_every and ((step + 1) % eval_every == 0 or last_step):
-                with precision.autocast():
+                with forward_context():
                     val_loss = validation_loss(model, loss_fn, val_loader, device, eval_batches)
                 tb.log_validation(step + 1, val_loss)
                 logger.info("step {} validation loss = {:.4f} (perplexity {:.1f})", step + 1, val_loss, math.exp(min(val_loss, 20.0)))
                 # Rank this checkpoint by the chosen validation score; keep only the best N.
                 score = val_loss
                 if best_by == "token_accuracy":
-                    with precision.autocast():
+                    with forward_context():
                         score = validation_accuracy(model, loss_fn, val_loader, device, eval_batches)
                     tb.log_step(step + 1, {"val/token_accuracy": score})
                     logger.info("step {} validation token accuracy = {:.4f}", step + 1, score)

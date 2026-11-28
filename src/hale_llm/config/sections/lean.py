@@ -1,6 +1,9 @@
 from typing import Literal
 
+from pydantic import Field
+
 from hale_llm.config.sections.common import StrictModel
+from hale_llm.config.sections.low_precision import LowPrecisionConfig
 
 
 class LeanConfig(StrictModel):
@@ -16,3 +19,5 @@ class LeanConfig(StrictModel):
     best_by: Literal["loss", "token_accuracy"] = "loss"  # validation score that ranks them
     precision: Literal["auto", "fp32", "bf16", "fp16"] = "auto"  # auto = bf16 on CUDA GPUs that support it, else fp32
     compile: bool = False  # wrap the model in torch.compile
+    # FP8 / FP4 linear layers (docs/low_precision.md); the recipe "none" keeps them as they are.
+    low_precision: LowPrecisionConfig = Field(default_factory=LowPrecisionConfig)
