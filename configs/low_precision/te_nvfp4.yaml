@@ -1,0 +1,14 @@
+# Experimental FP4 (NVFP4) training on NVIDIA Transformer Engine (docs/low_precision_te.md), on the nano looped MoE model.
+# Needs Linux + CUDA + a Blackwell GPU (SM100+). Compare the loss curve with a bf16 run before trusting it.
+inherits: ../autoregressive_moe_looped/nano.yaml
+
+train:
+  lean:
+    precision: bf16             # everything that is not a swapped linear runs in bf16
+    low_precision:
+      recipe: te_nvfp4
+      # Routed experts see a different number of tokens every step, which TE may not accept; keep them in bf16.
+      skip_modules: [lm_head, routed_experts]
+
+experiment:
+  name: low_precision_te_nvfp4
