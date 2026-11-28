@@ -94,6 +94,9 @@ One decoder-only transformer. The blocks are pre-norm: `x + attention(norm(x))`,
 | `loop_eval_recurrence` | int | `mu_rec` | Looped variant: loops at validation and generation. |
 | `loop_decay_init` | float | `0.5` | Looped variant: initial `A_bar`, the state's decay per loop, strictly between 0 and 1. |
 | `loop_state_std` / `loop_state_seed` | float / int | `sqrt(2 / (5 d))` / `0` | Looped variant: std of the random initial state, and the seed of the fixed one used at evaluation. |
+| `additive_state_init` | `random` \| `zero` | `random` | Additive looped variant (`autoregressive_moe_looped_additive`, `h_{t+1} = R(h_t + e)`, see `docs/looped_additive.md`): initial state `h_0`. `random` = Parcae's (uses `loop_state_std` / `loop_state_seed`); `zero` = Yang et al. 2023. All `loop_*` fields except `loop_decay_init` apply to this variant too. |
+| `additive_prelude_norm` | bool | `true` | Additive looped variant: inject `e = LN(P(s))` (Parcae). `false` = the raw prelude output (Yang et al., Geiping et al.). |
+| `additive_state_norm` | bool | `false` | Additive looped variant: `true` adds a norm after every loop, `h_{t+1} = LN(R(h_t + e))` (Yang et al.'s `ln_f` inside the loop). |
 | `mtp_offset_remainder` | `balanced` \| `random` | `balanced` | When the global batch `G` (= batch x accum x ranks) is not a multiple of `mtp_depth`, who gets the extra sequences: the least-used offsets (totals stay within 1) or a fresh random subset. |
 | `mtp_loss_reduction` | `sum` \| `mean` \| null | `null` | How the offset (or depth) losses are combined: `sum` = `L_1 + ... + L_N`, `mean` divides by their number. `null` = `sum` for offset-conditioned MTP, `mean` (DeepSeek's `1/D`) for the chained depths. |
 | `mtp_draft_tokens` | int | `1` | Tokens drafted per speculative-decoding round, `1..mtp_depth`, in both modes. Never changes the output, only the speed. |
