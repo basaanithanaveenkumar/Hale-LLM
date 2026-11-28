@@ -65,6 +65,23 @@ class ModelConfig(StrictModel):
     loop_state_std: float | None = None  # std of the random initial state h_0; None = sqrt(2 / (5 d_model)) ("like-init")
     loop_state_seed: int = 0  # seed of the fixed initial state used at evaluation
 
+    # Huginn recurrent-depth model (variant `autoregressive_moe_huginn`, Geiping et al. 2025, arXiv 2502.05171, code
+    # seal-rg/recurrent-pretraining): prelude, a recurrent core entered through a concatenation adapter [s, e] -> s, coda,
+    # all sandwich-norm blocks. The three counts must add up to n_layers (the released model: 2 / 4 / 2 of 8).
+    huginn_prelude_layers: int = 2
+    huginn_recurrent_layers: int = 4
+    huginn_coda_layers: int = 2
+    huginn_mean_recurrence: int = 32  # r_bar: mean loops in training (log-normal Poisson) and the loops at test time
+    huginn_backprop_depth: int = 8  # k: only the last k loops of a step get a gradient (truncated backprop)
+    huginn_sampling: Literal["lognormal_poisson", "fixed"] = "lognormal_poisson"  # one depth per batch (their code)
+    huginn_sampling_sigma: float = 0.5  # sigma of the log-normal rate, tau ~ N(log r_bar - sigma^2 / 2, sigma)
+    huginn_eval_recurrence: int | None = None  # loops at validation and generation; None = huginn_mean_recurrence
+    huginn_qk_bias: bool = True  # learnable biases on queries and keys (and nowhere else), as in the paper
+    huginn_embed_scale: float | None = None  # gamma in gamma * E(x); None = sqrt(d_model) (Takase init)
+    huginn_state_std: float | None = None  # std of the random state s_0; None = init std * embed scale (sqrt(2 / 5) by default)
+    huginn_eval_state: Literal["fixed", "random"] = "fixed"  # s_0 at evaluation: a fixed seeded table, or fresh noise
+    huginn_state_seed: int = 0  # seed of the fixed evaluation state
+
     # Offset-conditioned MTP (off by default = the DeepSeek-V3 depths above). With it on, ONE MTP module replaces the `mtp_depth`
     # chained depths, and every training step each sequence gets an offset n in 1..mtp_depth (so `mtp_depth` is the number
     # of offsets, N). At position t the module reads the trunk state h(t), the real token x(t+n) and a learned embedding of n,
@@ -126,6 +143,18 @@ class ModelConfig(StrictModel):
             raise ValueError(f"loop_mean_backprop={self.loop_mean_backprop} must be at least 1")
         if not 0.0 < self.loop_decay_init < 1.0:
             raise ValueError(f"loop_decay_init={self.loop_decay_init} must be strictly between 0 and 1")
+        if min(self.huginn_prelude_layers, self.huginn_recurrent_layers, self.huginn_coda_layers) < 1:
+            raise ValueError("huginn_prelude_layers, huginn_recurrent_layers and huginn_coda_layers must be at least 1")
+        if self.huginn_mean_recurrence < 1 or self.huginn_backprop_depth < 1:
+            raise ValueError("huginn_mean_recurrence and huginn_backprop_depth must be at least 1")
+        if self.huginn_eval_recurrence is not None and self.huginn_eval_recurrence < 1:
+            raise ValueError(f"huginn_eval_recurrence={self.huginn_eval_recurrence} must be at least 1")
+        if self.huginn_sampling_sigma <= 0:
+            raise ValueError(f"huginn_sampling_sigma={self.huginn_sampling_sigma} must be positive")
+        if self.huginn_embed_scale is not None and self.huginn_embed_scale <= 0:
+            raise ValueError(f"huginn_embed_scale={self.huginn_embed_scale} must be positive")
+        if self.huginn_state_std is not None and self.huginn_state_std < 0:
+            raise ValueError(f"huginn_state_std={self.huginn_state_std} cannot be negative")
         if self.mtp_depth < 1:
             raise ValueError(f"mtp_depth={self.mtp_depth} must be at least 1")
         if self.mtp_loss_weight < 0 or (self.mtp_loss_weight_final is not None and self.mtp_loss_weight_final < 0):
