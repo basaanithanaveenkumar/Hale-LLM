@@ -44,7 +44,11 @@ class MoEUTLanguageModel(nn.Module):
         )
 
     def active_parameter_count(self) -> int:
-        """Parameters used per token: all, minus the share of the expert matrices a token does not select."""
+        """Parameters touched per token, shared layers counted once: all, minus the expert matrices a token skips.
+
+        Not a FLOP count: each token runs the group ``n_layers / G`` times, so its FLOPs are about that many times
+        the cost of one pass through the ``G`` layers.
+        """
         total = sum(p.numel() for p in self.parameters())
         idle = 0.0
         for module in self.modules():

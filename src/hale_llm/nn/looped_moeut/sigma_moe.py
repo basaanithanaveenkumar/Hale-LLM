@@ -48,6 +48,10 @@ class SigmaMoE(nn.Module):
         self.keys = nn.Parameter(torch.empty(n_experts, d_model, expert_size))  # [E, d, d_expert]
         self.values = nn.Parameter(torch.empty(n_experts, expert_size, d_model))  # [E, d_expert, d]
         self.selector = ExpertSelector(d_model, n_experts)  # W_S: [E, d]
+        # Share of the routing decisions each expert got in the last training call, [E] (1 / E each when even).
+        # Same meaning as DeepseekMoE.expert_share; the trainer's logger plots it. A shared layer runs once per
+        # repetition, so this is the share of its LAST repetition. Not in the paper/code; for monitoring only.
+        self.expert_share: torch.Tensor | None = None
 
     @torch.no_grad()
     def reset_parameters(self, std_scale: float) -> None:
@@ -75,6 +79,10 @@ class SigmaMoE(nn.Module):
         B, S, d = inputs.shape
         # 1. Score the experts from the selection input and keep the top k of every token.
         logits, weights, experts = self.select(inputs if selection_input is None else selection_input)  # [B,S,E] [B,S,k] [B,S,k]
+        if self.training:
+            with torch.no_grad():  # how the N * k routing decisions were spread over the experts
+                counts = torch.bincount(experts.reshape(-1), minlength=self.n_experts)  # [E]
+                self.expert_share = (counts.float() / experts.numel()).detach()  # [E], sums to 1
 
         # 2. Every (token, chosen expert) pair: which token it reads and which expert it uses.
         flat_inputs = inputs.reshape(B * S, d)  # [N, d], N = B * S

@@ -81,7 +81,7 @@ is unstable at larger sizes, the plain `autoregressive` variant is the pre-LN ba
 | `MoEUT.forward`: `for r in range(n_repeats): for layer in layers` (A B A B) | `moeut_backbone.py:148-153` |
 | `MoEUTLayer.forward`: `xnorm = ln1(x)`; `attention(xnorm, xnorm, x)`; `x + drop(att)`; `ffn(x, ln2(x))` | `moeut_layer.py:54-61` |
 | `MoEUTLM`: embedding, `out_norm`, `lm_head` (with bias, untied) | `moeut_backbone.py:68`, `:83-84`; nano sets `tie_embeddings: false` |
-| `SigmaMoE.forward`: `sigmoid(x_sel W_S)`, top-k, `cvmm` up, ReLU, `cvmm` down weighted by `sel_val` | `sigma_moe.py:61-91` |
+| `SigmaMoE.forward`: `sigmoid(x_sel W_S)`, top-k, `cvmm` up, ReLU, `cvmm` down weighted by `sel_val` | `sigma_moe.py:65-99` |
 | `SwitchHeadCore.get_sel`: float logits per head, sigmoid, top-k, `gather`, index shift `h * E` | `switch_head_attention.py:94-107` |
 | `SwitchHeadCore.forward`: V from `v_src` (raw x) via experts, O summed over heads and top-k; `n_experts == 1`: dense V/O and a sigmoid output gate | `switch_head_attention.py:120-176` |
 | `SwitchHeadRope`: RoPE on the first `int(0.5 * d_head)` channels, base 10000 | `switch_head_attention.py:109-118`; `moeut_backbone.py:50-66` |
@@ -89,11 +89,11 @@ is unstable at larger sizes, the plain `autoregressive` variant is the pre-LN ba
 | Collected after the last repetition, summed over modules, `entropy_reg = 0.01`, `att_entropy_reg = 0.001` | `moeut_backbone.py:155-171`; `models_looped_moeut/loss.py` |
 | Only recorded when `self.training` | `moeut_backbone.py:151` |
 | `MoEUT.reset_parameters`: `scale = sqrt(2 / (n_repeats * G))` | `initialisation.py:10`, `moeut_backbone.py:101-110` |
-| `SigmaMoE.reset_parameters` + `renorm_keep_std(expert_sel, dim=1)` | `sigma_moe.py:53-59`, `initialisation.py:16` |
+| `SigmaMoE.reset_parameters` + `renorm_keep_std(expert_sel, dim=1)` | `sigma_moe.py:57-63`, `initialisation.py:16` |
 | `SwitchHeadCore.reset_parameters` + `renorm_rows` | `switch_head_attention.py:81-92`, `initialisation.py:28` |
 | `MoEUTLM.reset_parameters`: `kaiming_normal_(embedding, fan_in, linear)` | `moeut_backbone.py:107` |
 | `cvmm` Triton kernel | `conditional_matmul.py`: pure PyTorch (sort by expert, one `mm` per expert, unsort) |
-| Expert dropout (`ff_expert_dropout`, `att_expert_dropout`) | `sigma_moe.py:66-68`, `switch_head_attention.py:101-103` (default 0, as in the paper) |
+| Expert dropout (`ff_expert_dropout`, `att_expert_dropout`) | `sigma_moe.py:70-72`, `switch_head_attention.py:101-103` (default 0, as in the paper) |
 | Paper Sec. 3: no dropout; G = 2 under 300M; `K_A = 2`; `d_expert = 128`; γ = 0.01, δ = 0.001 | `configs/autoregressive_moe_moeut/nano.yaml` |
 
 ## Deviations, and what the sources do not say
@@ -115,11 +115,22 @@ is unstable at larger sizes, the plain `autoregressive` variant is the pre-LN ba
 - **Optimizer.** The paper trains every parameter with AdamW (lr 2.5e-4, wd 0.01, cosine to 10%). We use the repo
   trainer and optimizer settings. The selection matrices are named `expert_selection`. That name is listed in
   `optim/parameter_groups._NON_HIDDEN_SEGMENTS`, so they go to AdamW (not Muon) like the other routers. The 3-D expert
-  tensors are not 2-D hidden matrices, so the repo's rule also puts them on AdamW, **without weight decay**. The paper
-  decays them. We did not change that shared rule.
+  tensors are not 2-D hidden matrices, so the repo's rule also puts them on AdamW. As a result, **with
+  `optimizer_type: adamw`, the 3-D expert tensors (σ-MoE keys/values, SwitchHead value/output experts) and the
+  selection matrices get no weight decay**. Only the 2-D q/k projections (and, in `mlp` mode, the dense V/O and FFN)
+  are decayed. The paper decays everything at 0.01. We did not change that shared rule.
 - **Sizes.** The paper's smallest model has 44M parameters, 16 layers and 155 experts. The nano config is chosen here:
-  d_model 192, 8 layers (G = 2, 4 repetitions), 96 experts of 128 with k = 8, and 8 attention experts per head. That
-  is about the parameter count of `autoregressive_moe/nano` (11.2M total, 1.7M active per token at vocab 1000).
+  d_model 192, 8 layers (G = 2, 4 repetitions), 96 experts of 128 with k = 8, and 8 attention experts per head. It is
+  about **20% larger** than `autoregressive_moe/nano`: 13.9M vs 11.6M parameters at a vocabulary of 8,000. Most of the
+  gap is the untied output head; without the embedding and head it is 10.8M vs 10.0M.
+- **Active parameters.** `active_parameter_count` (used by the dry run) counts the parameters a token touches, with
+  the **shared layers counted once**. It is not a FLOP count: every token runs the group `R = n_layers / G` times, so
+  the FLOPs per token are about `R` times the cost of one pass through the `G` layers.
+- **Odd RoPE widths are rejected.** RoPE is applied to `int(moeut_rope_fraction * d_head)` channels, and the repo's
+  rotary module needs an even number of them. The official 44M profile has `d_head = 82`, which rotates 41 channels;
+  the official RoPE accepts that, but this code raises an error. Pick `d_head` and the fraction so the count is even.
+- **`torch.compile` gives little here.** `conditional_matmul` loops over the experts in Python, and its `.tolist()`
+  (the per-expert counts) syncs with the device and breaks the graph, so compile cannot fuse the expert layers.
   Tokenizer, data, schedule and batch size are the repo's TinyStories setup, not the paper's (SentencePiece 8k, C4 /
   SlimPajama, batch 64 x 1024).
 - **Dense mode (`ffn_type: mlp`).** Not in the paper, see above. Its FFN init mirrors σ-MoE's
@@ -128,6 +139,7 @@ is unstable at larger sizes, the plain `autoregressive` variant is the pre-LN ba
 - **Not stated in the paper but taken from the code:** the norm placement details (values and experts read the raw
   residual), the per-repetition accumulation of the balancing loss, RoPE on half of each head, the initialisation, and
   the bias on the output head.
-- **Monitoring.** The trainer's per-expert load plot reads `ffn.expert_share`, which σ-MoE does not set, so it shows
-  nothing for this variant. The balancing losses are logged as `train/moeut_ffn_balancing_loss` and
+- **Monitoring.** σ-MoE sets `expert_share` (the share of routing decisions per expert, as in DeepseekMoE) in
+  training, for the trainer's per-expert load plot. A shared layer runs once per repetition, so the plot shows its
+  last repetition. This is not in the code. The balancing losses are logged as `train/moeut_ffn_balancing_loss` and
   `train/moeut_attention_balancing_loss`.

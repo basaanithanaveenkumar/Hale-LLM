@@ -65,6 +65,15 @@ def test_conditional_matmul_equals_one_matrix_per_row_and_has_gradients():
     assert x.grad is not None and w.grad is not None
 
 
+def test_conditional_matmul_at_scale_equals_a_naive_einsum():
+    torch.manual_seed(0)
+    n_rows, n_pairs, n_experts = 1024, 8192, 96
+    x, w = torch.randn(n_rows, 24), torch.randn(n_experts, 24, 16)
+    rows, experts = torch.randint(0, n_rows, (n_pairs,)), torch.randint(0, n_experts, (n_pairs,))
+    expected = torch.einsum("pi,pio->po", x[rows], w[experts])  # gathers one [24, 16] matrix per pair
+    assert torch.allclose(conditional_matmul(x, experts, w, rows), expected, atol=1e-4)
+
+
 # ----------------------------------------------------------------------------- sigma-MoE
 def test_sigma_moe_equals_a_dense_per_token_reference():
     torch.manual_seed(0)
@@ -366,6 +375,40 @@ def test_every_parameter_gets_a_gradient(ffn):
     get_loss(VARIANT)(model, _batch(_ids(4))).backward()
     missing = [n for n, p in model.named_parameters() if p.grad is None]
     assert not missing
+
+
+def test_sigma_moe_reports_its_expert_share_and_the_trainer_logger_plots_it():
+    from hale_llm.training.training_logger import TrainingLogger
+
+    model = _model()
+    model.eval()(_batch(_ids()))
+    assert model.backbone.layers[0].ffn.expert_share is None  # evaluation does not set it
+    model.train()(_batch(_ids()))
+    share = model.backbone.layers[0].ffn.expert_share
+    assert share.shape == (6,) and not share.requires_grad
+    assert share.sum().item() == pytest.approx(1.0) and bool((share >= 0).all())
+    scalars = TrainingLogger._expert_load(model)
+    assert {"moe/layer0/expert_share_max", "moe/layer1/expert_share_min", "moe/expert_share_max"} <= set(scalars)
+
+
+def test_bf16_autocast_forward_and_balancing_losses_are_finite_and_close_to_fp32():
+    model = _model().train()
+    batch = _batch(_ids())
+    torch.manual_seed(3)
+    fp32 = get_loss(VARIANT)(model, batch)
+    ffn32, att32 = model.backbone.ffn_balancing_loss, model.backbone.attention_balancing_loss
+    with torch.autocast("cpu", dtype=torch.bfloat16):
+        torch.manual_seed(3)
+        bf16 = get_loss(VARIANT)(model, batch)
+        logits = model(batch)
+    assert logits.dtype == torch.bfloat16 and torch.isfinite(logits).all()
+    bb = model.backbone
+    assert bb.ffn_balancing_loss.dtype == torch.float32  # the balancing loss is computed in float32
+    assert torch.isfinite(bf16) and abs(bf16.item() - fp32.item()) < 0.05
+    assert abs(bb.ffn_balancing_loss.item() - ffn32.item()) < 0.05
+    assert abs(bb.attention_balancing_loss.item() - att32.item()) < 0.05
+    bf16.backward()
+    assert all(torch.isfinite(p.grad).all() for p in model.parameters() if p.grad is not None)
 
 
 # ----------------------------------------------------------------------------- the trainer end to end
