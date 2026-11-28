@@ -109,6 +109,14 @@ One decoder-only transformer. The blocks are pre-norm: `x + attention(norm(x))`,
 | `ut_act_type` | `basic` \| `accumulated` \| `random` | `basic` | UT-ACT: how the step outputs are combined (t2t `act_type`); `random` draws the halting probability at random. |
 | `ut_position_signal` | `timing` \| `model` | `timing` | UT-ACT: `timing` adds the sinusoidal position signal at every step (`pos_encoding` unused); `model` uses `pos_encoding` (RoPE) in the blocks. |
 | `ut_step_signal` | `learned` \| `sinusoid` \| `none` | `learned` | UT-ACT: the step embedding added at every step. |
+| `huginn_prelude_layers` / `huginn_recurrent_layers` / `huginn_coda_layers` | int | `2` / `4` / `2` | Huginn variant (`autoregressive_moe_huginn`, `docs/looped_huginn.md`): blocks before, inside and after the recurrent core. Must add up to `n_layers`. |
+| `huginn_mean_recurrence` | int | `32` (nano: `8`) | Huginn: `r_bar`, mean loops in training (log-normal Poisson, mean `r_bar + 1`) and the loops at test time. |
+| `huginn_backprop_depth` | int | `8` (nano: `4`) | Huginn: `k`, only the last `k` loops of a step get a gradient. |
+| `huginn_sampling` / `huginn_sampling_sigma` | `lognormal_poisson` \| `fixed` / float | `lognormal_poisson` / `0.5` | Huginn: how the depth is drawn (once per batch), and the log-normal sigma. |
+| `huginn_eval_recurrence` | int \| null | `null` = `r_bar` | Huginn: loops at validation and generation. |
+| `huginn_qk_bias` | bool | `true` | Huginn: learnable query / key biases (no other biases). |
+| `huginn_embed_scale` / `huginn_state_std` | float \| null | `sqrt(d)` / `sqrt(2/(5d)) * scale` | Huginn: embedding scale `gamma`, and the std of the random initial state. |
+| `huginn_eval_state` / `huginn_state_seed` | `fixed` \| `random` / int | `fixed` / `0` | Huginn: initial state at evaluation (a fixed seeded table, or fresh noise as in the official code), and its seed. |
 | `mtp_offset_remainder` | `balanced` \| `random` | `balanced` | When the global batch `G` (= batch x accum x ranks) is not a multiple of `mtp_depth`, who gets the extra sequences: the least-used offsets (totals stay within 1) or a fresh random subset. |
 | `mtp_loss_reduction` | `sum` \| `mean` \| null | `null` | How the offset (or depth) losses are combined: `sum` = `L_1 + ... + L_N`, `mean` divides by their number. `null` = `sum` for offset-conditioned MTP, `mean` (DeepSeek's `1/D`) for the chained depths. |
 | `mtp_draft_tokens` | int | `1` | Tokens drafted per speculative-decoding round, `1..mtp_depth`, in both modes. Never changes the output, only the speed. |

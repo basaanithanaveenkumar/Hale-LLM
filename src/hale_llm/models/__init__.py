@@ -10,3 +10,4 @@ from hale_llm.models import models_looped as _looped  # noqa: F401
 from hale_llm.models import models_looped_additive as _looped_additive  # noqa: F401
 from hale_llm.models import models_looped_fully_looped as _looped_fully_looped  # noqa: F401
 from hale_llm.models import models_looped_ut_act as _looped_ut_act  # noqa: F401
+from hale_llm.models import models_looped_huginn as _looped_huginn  # noqa: F401
