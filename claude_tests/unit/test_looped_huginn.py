@@ -454,7 +454,7 @@ def test_a_few_training_steps_lower_the_loss_on_a_fixed_batch(ffn):
         loss = huginn_loss(model, batch)
         loss.backward()
         optimizer.step()
-        losses.append(float(loss))
+        losses.append(float(loss.detach()))
     assert all(math.isfinite(x) for x in losses) and losses[-1] < 0.7 * losses[0]
 
 
