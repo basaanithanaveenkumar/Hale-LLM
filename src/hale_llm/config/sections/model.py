@@ -71,7 +71,7 @@ class ModelConfig(StrictModel):
     fully_looped_num_loops: int = 12  # K: loops in training (fixed, as in the paper; its run.sh uses K=12)
     fully_looped_eval_loops: int | None = None  # loops at validation and generation; None = fully_looped_num_loops
     # Which loops the training loss reads (the official code's loss_type): "end" = the last loop only (the paper's
-    # setting), "few" = the last third (loops 2K//3 .. K-1), "step" = every loop. The loss is the mean over them.
+    # setting), "few" = loops 2K//3 .. K-1 (about the last third), "step" = every loop. The loss is the mean over them.
     fully_looped_supervised_loops: Literal["end", "few", "step"] = "end"
 
     # Offset-conditioned MTP (off by default = the DeepSeek-V3 depths above). With it on, ONE MTP module replaces the `mtp_depth`

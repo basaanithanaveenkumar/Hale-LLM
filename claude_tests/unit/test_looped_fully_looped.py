@@ -152,8 +152,12 @@ def test_injection_takes_the_query_from_the_previous_output_and_keys_values_from
 
 
 # ----------------------------------------------------------------------------- the loop against an independent reference
-def _reference_logits(model, ids, loops):
-    """The official ``model_type="FLT"`` loop, written from ``nanochat/gpt.py`` with plain tensors."""
+def _loop_wiring_reference_logits(model, ids, loops):
+    """Loop-wiring reference: the official ``model_type="FLT"`` loop structure from ``nanochat/gpt.py``.
+
+    It reuses the model's own blocks and :func:`attention_injection` (checked separately against Eq. 3), so it checks
+    how the loops are wired (restart from x_0, h to every layer, plain first loop, final norm), not the attention maths.
+    """
     bb = model.backbone
     positions = torch.arange(ids.size(1))
     with torch.no_grad():
@@ -176,7 +180,7 @@ def test_eval_logits_equal_the_reference_loop(loops):
     model = _model(loops=loops, layers=3).eval()
     ids = _ids()
     with torch.no_grad():
-        assert torch.allclose(model({"input_ids": ids}), _reference_logits(model, ids, loops), atol=1e-5)
+        assert torch.allclose(model({"input_ids": ids}), _loop_wiring_reference_logits(model, ids, loops), atol=1e-5)
 
 
 def test_num_loops_in_the_batch_overrides_the_configured_depth():
@@ -185,7 +189,7 @@ def test_num_loops_in_the_batch_overrides_the_configured_depth():
     with torch.no_grad():
         default, forced = model({"input_ids": ids}), model({"input_ids": ids, "num_loops": 6})
     assert not torch.allclose(default, forced)
-    assert torch.allclose(forced, _reference_logits(model, ids, 6), atol=1e-5)
+    assert torch.allclose(forced, _loop_wiring_reference_logits(model, ids, 6), atol=1e-5)
 
 
 def test_eval_loops_default_to_the_training_loops_and_can_differ():
@@ -193,7 +197,7 @@ def test_eval_loops_default_to_the_training_loops_and_can_differ():
     model = _model(loops=2, eval_loops=4).eval()
     ids = _ids()
     with torch.no_grad():
-        assert torch.allclose(model({"input_ids": ids}), _reference_logits(model, ids, 4), atol=1e-5)
+        assert torch.allclose(model({"input_ids": ids}), _loop_wiring_reference_logits(model, ids, 4), atol=1e-5)
 
 
 def _spy_injection(monkeypatch):
@@ -255,7 +259,7 @@ def test_each_supervised_loop_output_equals_a_shorter_run_and_eval_reads_only_th
         per_loop = model.supervised_logits({"input_ids": ids})
         assert len(per_loop) == 3
         for t, logits in enumerate(per_loop):
-            assert torch.allclose(logits, _reference_logits(model, ids, t + 1), atol=1e-5)
+            assert torch.allclose(logits, _loop_wiring_reference_logits(model, ids, t + 1), atol=1e-5)
         model.eval()
         assert len(model.supervised_logits({"input_ids": ids})) == 1
 
@@ -268,7 +272,7 @@ def test_the_step_loss_is_the_mean_of_the_per_loop_next_token_losses():
         loss = get_loss(VARIANT)(model, batch)
         each = [
             F.cross_entropy(
-                _reference_logits(model, batch["input_ids"], t + 1)[:, :-1].reshape(-1, VOCAB),
+                _loop_wiring_reference_logits(model, batch["input_ids"], t + 1)[:, :-1].reshape(-1, VOCAB),
                 batch["labels"][:, :-1].reshape(-1),
             )
             for t in range(3)
@@ -337,7 +341,7 @@ def test_the_moe_balancing_loss_is_collected_after_every_loop_and_averaged(monke
     balance = model.backbone.moe_balance_loss
     assert balance.requires_grad and float(balance.detach()) == pytest.approx(float(torch.stack(seen).mean()), rel=1e-6)
     # The last loop's own aux_loss is all that auxiliary_loss(model) would have given (the pitfall avoided here).
-    assert float(auxiliary_loss(model)) == pytest.approx(float(seen[-1]), rel=1e-6)
+    assert float(auxiliary_loss(model).detach()) ==pytest.approx(float(seen[-1]), rel=1e-6)
     loss.backward()
     assert torch.isfinite(loss)
 
@@ -353,7 +357,8 @@ def test_the_loss_adds_coef_times_the_loop_averaged_balancing_loss():
     from hale_llm.losses import model_token_nll
 
     task = model_token_nll(model, logits[:, :-1], batch["labels"][:, :-1], ignore_index=-100, reduction="mean")
-    assert float(loss) == pytest.approx(float(task + model.cfg.model.moe_aux_loss_coef * balance), abs=1e-5)
+    want = task.detach() + model.cfg.model.moe_aux_loss_coef * balance
+    assert float(loss.detach()) == pytest.approx(float(want), abs=1e-5)
 
 
 def test_the_balancing_loss_is_zero_in_evaluation_and_for_the_dense_trunk():
@@ -393,7 +398,7 @@ def test_a_few_optimizer_steps_on_a_fixed_batch_lower_the_loss(ffn, supervised):
         loss = get_loss(VARIANT)(model, batch)
         loss.backward()
         optimizer.step()
-        losses.append(float(loss))
+        losses.append(float(loss.detach()))
     assert all(math.isfinite(x) for x in losses) and losses[-1] < 0.8 * losses[0]
     names = {n.split(".")[1] for n, p in model.named_parameters() if p.grad is not None}
     assert {"token_emb", "embedding_norm", "layers", "norm"} <= names
@@ -409,11 +414,12 @@ def test_generation_appends_tokens(ffn, tiny_tokenizer):
     assert out.shape[0] == 2 and 3 < out.shape[1] <= 8 and torch.equal(out[:, :3], prompt)
 
 
-def test_the_real_trainer_trains_the_fully_looped_model_and_the_loss_falls(tiny_tokenizer, tmp_path):
+@pytest.mark.parametrize("ffn", ["mlp", "moe"])
+def test_the_real_trainer_trains_the_fully_looped_model_and_the_loss_falls(ffn, tiny_tokenizer, tmp_path):
     """Integration: the lean trainer, data collation, the registered loss and checkpoint reloading."""
     from hale_llm.training.lean_trainer import train_lean
 
-    cfg = _cfg(layers=2, loops=3)
+    cfg = _cfg(layers=2, loops=3, ffn=ffn)
     cfg.train.steps, cfg.train.epochs, cfg.train.batch_size, cfg.train.lr = 60, None, 4, 3e-3
     cfg.train.resume, cfg.train.log_every = False, 100
     cfg.train.checkpoint_path = str(tmp_path / "run" / "model.pt")
@@ -425,5 +431,15 @@ def test_the_real_trainer_trains_the_fully_looped_model_and_the_loss_falls(tiny_
     losses = train_lean(cfg, tokenizer=tiny_tokenizer)
     assert all(math.isfinite(x) for x in losses) and losses[-1] < 0.7 * losses[0]
     state = torch.load(cfg.train.checkpoint_path, weights_only=False)["model_state_dict"]
-    fresh = get_variant(cfg.variant)(vocab_size=state["backbone.token_emb.weight"].size(0), cfg=cfg)
-    fresh.load_state_dict(state)
+    vocab = state["backbone.token_emb.weight"].size(0)
+    models = []
+    for seed in (1, 2):  # two differently initialised models, then the same checkpoint into both (strict)
+        torch.manual_seed(seed)
+        models.append(get_variant(cfg.variant)(vocab_size=vocab, cfg=cfg).eval())
+    untrained = models[0]({"input_ids": torch.randint(0, vocab, (2, 16), generator=torch.Generator().manual_seed(0))})
+    for model in models:
+        model.load_state_dict(state)
+    ids = torch.randint(0, vocab, (2, 16), generator=torch.Generator().manual_seed(0))
+    with torch.no_grad():
+        first, second = models[0]({"input_ids": ids}), models[1]({"input_ids": ids})
+    assert torch.equal(first, second) and not torch.allclose(first, untrained.detach())

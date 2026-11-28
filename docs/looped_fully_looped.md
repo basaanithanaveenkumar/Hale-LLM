@@ -40,7 +40,8 @@ flowchart TD
 ```
 
 The training loss is the plain next-token loss on the last loop (`fully_looped_supervised_loops: end`, the paper's
-setting). The official code can also average the loss over the last third (`few`) or every loop (`step`). Gradients
+setting). The official code can also average the loss over loops `2K//3 .. K-1`, about the last third (`few`; for K=4 that
+is loops 2 and 3), or over every loop (`step`). Gradients
 flow back through all `K` loops.
 
 ## Using it

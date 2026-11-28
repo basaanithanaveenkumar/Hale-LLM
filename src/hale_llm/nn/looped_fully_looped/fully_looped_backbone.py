@@ -22,7 +22,7 @@ SUPERVISED_LOOPS = ("end", "few", "step")
 def supervised_loop_indices(num_loops: int, mode: str) -> list[int]:
     """0-based loops whose output the training loss reads (the official code's ``loss_type``).
 
-    ``"end"``: the last loop only (paper Sec. 4.3, "supervising only the last step"). ``"few"``: the last third,
+    ``"end"``: the last loop only (paper Sec. 4.3, "supervising only the last step"). ``"few"``: loops ``2K//3 .. K-1`` (about the last third),
     ``range(2K // 3, K)`` exactly as ``few_steps`` in ``nanochat/gpt.py``. ``"step"``: every loop.
     """
     if mode == "end":

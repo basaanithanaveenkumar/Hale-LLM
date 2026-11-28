@@ -96,7 +96,7 @@ One decoder-only transformer. The blocks are pre-norm: `x + attention(norm(x))`,
 | `loop_state_std` / `loop_state_seed` | float / int | `sqrt(2 / (5 d))` / `0` | Looped variant: std of the random initial state, and the seed of the fixed one used at evaluation. |
 | `fully_looped_num_loops` | int | `12` | Fully Looped Transformer (`autoregressive_moe_fully_looped`, arXiv 2605.18797): how many times the whole stack of `n_layers` blocks runs in training (fixed). |
 | `fully_looped_eval_loops` | int | `fully_looped_num_loops` | Fully Looped Transformer: loops at validation and generation. |
-| `fully_looped_supervised_loops` | `end` \| `few` \| `step` | `end` | Fully Looped Transformer: which loops the training loss reads (last one, last third, every loop); the loss is their mean. |
+| `fully_looped_supervised_loops` | `end` \| `few` \| `step` | `end` | Fully Looped Transformer: which loops the training loss reads (`end`: the last one; `few`: loops `2K//3 .. K-1`, about the last third; `step`: every loop); the loss is their mean. |
 | `mtp_offset_remainder` | `balanced` \| `random` | `balanced` | When the global batch `G` (= batch x accum x ranks) is not a multiple of `mtp_depth`, who gets the extra sequences: the least-used offsets (totals stay within 1) or a fresh random subset. |
 | `mtp_loss_reduction` | `sum` \| `mean` \| null | `null` | How the offset (or depth) losses are combined: `sum` = `L_1 + ... + L_N`, `mean` divides by their number. `null` = `sum` for offset-conditioned MTP, `mean` (DeepSeek's `1/D`) for the chained depths. |
 | `mtp_draft_tokens` | int | `1` | Tokens drafted per speculative-decoding round, `1..mtp_depth`, in both modes. Never changes the output, only the speed. |
