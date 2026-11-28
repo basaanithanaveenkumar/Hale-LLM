@@ -94,6 +94,14 @@ One decoder-only transformer. The blocks are pre-norm: `x + attention(norm(x))`,
 | `loop_eval_recurrence` | int | `mu_rec` | Looped variant: loops at validation and generation. |
 | `loop_decay_init` | float | `0.5` | Looped variant: initial `A_bar`, the state's decay per loop, strictly between 0 and 1. |
 | `loop_state_std` / `loop_state_seed` | float / int | `sqrt(2 / (5 d))` / `0` | Looped variant: std of the random initial state, and the seed of the fixed one used at evaluation. |
+| `trm_latent_steps` | int | `6` | TRM (`autoregressive_moe_trm`, `docs/looped_trm.md`): `n`, latent updates `z = net(x + y + z)` per recursion. The one network has `n_layers` blocks. |
+| `trm_recursions` | int | `3` | TRM: `T`, recursions per supervision step; the first `T - 1` run without gradient. |
+| `trm_supervision_steps` | int | `16` | TRM: `N_sup`, maximum deep-supervision steps per batch (all run inside one optimizer step). |
+| `trm_eval_supervision_steps` | int \| null | `null` | TRM: supervision steps at validation and generation (never halted); `null` = `trm_supervision_steps`. |
+| `trm_halt_exploration_prob` | float | `0.1` | TRM: chance a position must run a random minimum of 2..`N_sup` steps before it may halt. |
+| `trm_halt_loss_weight` | float | `0.5` | TRM: weight of the halting BCE (target: the predicted token is right). |
+| `trm_norm_eps` | float | `1e-5` | TRM: epsilon of the parameter-free post-norm RMSNorm. |
+| `trm_ema` / `trm_ema_rate` | bool / float | `false` / `0.999` | TRM: keep an EMA of the weights (updated after every optimizer step) and evaluate / generate with it. |
 | `mtp_offset_remainder` | `balanced` \| `random` | `balanced` | When the global batch `G` (= batch x accum x ranks) is not a multiple of `mtp_depth`, who gets the extra sequences: the least-used offsets (totals stay within 1) or a fresh random subset. |
 | `mtp_loss_reduction` | `sum` \| `mean` \| null | `null` | How the offset (or depth) losses are combined: `sum` = `L_1 + ... + L_N`, `mean` divides by their number. `null` = `sum` for offset-conditioned MTP, `mean` (DeepSeek's `1/D`) for the chained depths. |
 | `mtp_draft_tokens` | int | `1` | Tokens drafted per speculative-decoding round, `1..mtp_depth`, in both modes. Never changes the output, only the speed. |
