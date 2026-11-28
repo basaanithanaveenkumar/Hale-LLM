@@ -1,0 +1,7 @@
+# TorchTitan MXFP8 training (needs Blackwell SM100+ GPUs). See docs/low_precision_titan.md.
+# low_precision swaps the bf16 recipe llama3_debugmodel for TorchTitan's llama3_debugmodel_mxfp8.
+inherits: ../examples/torchtitan.yaml
+
+train:
+  titan:
+    low_precision: mxfp8

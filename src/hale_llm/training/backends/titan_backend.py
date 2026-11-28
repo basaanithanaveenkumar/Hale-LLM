@@ -50,6 +50,15 @@ class TorchTitanBackend(TrainerBackend):
                 f"{repo}/torchtitan_recipes not found. Run: git submodule update --init ext_pkgs/torchtitan "
                 "or set train.titan.repo_dir"
             )
+        # MXFP8 and NVFP4 kernels exist only on Blackwell (SM100+); TorchTitan would fail
+        # later, after torchrun has started every rank, so fail here with a clear message.
+        mode = cfg.train.titan.low_precision
+        if mode != "none" and (capability := torch.cuda.get_device_capability()) < (10, 0):
+            major, minor = capability
+            raise TorchTitanUnavailableError(
+                f"train.titan.low_precision={mode} needs a Blackwell GPU (SM100+); "
+                f"this GPU is SM{major}{minor}. Use low_precision: none."
+            )
 
     def run(self, cfg: RunConfig, tokenizer=None) -> int:
         self.validate(cfg)
@@ -61,7 +70,10 @@ class TorchTitanBackend(TrainerBackend):
             )
         command = TorchTitanCommandBuilder(settings, gpus).build()
         repo = Path(settings.repo_dir).resolve()
-        logger.info("training backend: torchtitan | {} GPU(s) | recipe {}:{}", gpus, settings.module, settings.config)
+        logger.info(
+            "training backend: torchtitan | {} GPU(s) | recipe {}:{} | low precision {}",
+            gpus, settings.module, settings.config, settings.low_precision,
+        )
         logger.info("running in {}: {}", repo, " ".join(command))
 
         # Same allocator setting as TorchTitan's run_train.sh; the caller may override it.

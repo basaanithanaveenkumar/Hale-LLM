@@ -98,7 +98,12 @@ train:
     num_gpus: null                             # null = all visible GPUs
     repo_dir: ext_pkgs/torchtitan              # must contain torchtitan_recipes/
     overrides: []                              # each becomes: --override TARGET[=JSON]
+    low_precision: none                        # none | mxfp8 | nvfp4 (Blackwell SM100+ only)
 ```
+
+**FP8 / FP4.** `low_precision: mxfp8` or `nvfp4` switches `config` to the matching TorchTitan
+low-precision recipe (for example `llama3_debugmodel` becomes `llama3_debugmodel_mxfp8`). See
+[low_precision_titan.md](low_precision_titan.md) and `configs/low_precision/titan_*.yaml`.
 
 **Failure messages.** On a Mac or CPU-only machine, `torchtitan` raises
 `TorchTitanUnavailableError` before any run folder is created, with the advice to use `trainer: lean`.
