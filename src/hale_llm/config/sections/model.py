@@ -186,6 +186,17 @@ class ModelConfig(StrictModel):
     moeut_ffn_entropy_reg: float = 0.01  # gamma: weight of the sigma-MoE entropy balancing loss
     moeut_att_entropy_reg: float = 0.001  # delta: weight of the SwitchHead entropy balancing loss
 
+    # Training-free looping retrofit (variant `autoregressive_moe_retrofit`, Sun et al. 2024 "Transformer Layers as
+    # Painters", arXiv 2407.09298): load a trained plain checkpoint and, at inference only, re-run the blocks
+    # [retrofit_start, retrofit_end) (0-based, end exclusive). Painters' start_layer N is start = N + 1, end = n_layers - N.
+    retrofit_checkpoint: str | None = None  # the trained `autoregressive` / `autoregressive_moe` checkpoint to loop
+    retrofit_start: int | None = None  # first block of the window
+    retrofit_end: int | None = None  # one past the last block of the window
+    retrofit_repeats: int = 1  # K: passes over the window (block, loop_parallel); 1 = the trained model in block mode
+    # block = run the window K times in a row | loop_parallel = average the window's blocks on one input, K times |
+    # middle_repeat = every window slot runs block n_layers // 2 (needs retrofit_repeats: 1)
+    retrofit_mode: Literal["block", "loop_parallel", "middle_repeat"] = "block"
+
     # Offset-conditioned MTP (off by default = the DeepSeek-V3 depths above). With it on, ONE MTP module replaces the `mtp_depth`
     # chained depths, and every training step each sequence gets an offset n in 1..mtp_depth (so `mtp_depth` is the number
     # of offsets, N). At position t the module reads the trunk state h(t), the real token x(t+n) and a learned embedding of n,
@@ -308,6 +319,15 @@ class ModelConfig(StrictModel):
         if len(set(self.relaxed_lora_targets)) != len(self.relaxed_lora_targets):
             raise ValueError(f"relaxed_lora_targets={self.relaxed_lora_targets} lists a target twice")
         self._check_moeut()
+        if (self.retrofit_start is None) != (self.retrofit_end is None):
+            raise ValueError("set both retrofit_start and retrofit_end, or neither")
+        if self.retrofit_start is not None and not 0 <= self.retrofit_start < self.retrofit_end <= self.n_layers:
+            raise ValueError(
+                f"retrofit window [{self.retrofit_start}, {self.retrofit_end}) must satisfy "
+                f"0 <= start < end <= n_layers={self.n_layers}"
+            )
+        if self.retrofit_repeats < 1:
+            raise ValueError(f"retrofit_repeats={self.retrofit_repeats} must be at least 1")
         if self.mtp_depth < 1:
             raise ValueError(f"mtp_depth={self.mtp_depth} must be at least 1")
         if self.mtp_loss_weight < 0 or (self.mtp_loss_weight_final is not None and self.mtp_loss_weight_final < 0):

@@ -15,3 +15,4 @@ from hale_llm.models import models_looped_ouro as _looped_ouro  # noqa: F401
 from hale_llm.models import models_looped_stars as _looped_stars  # noqa: F401
 from hale_llm.models import models_looped_relaxed as _looped_relaxed  # noqa: F401
 from hale_llm.models import models_looped_moeut as _looped_moeut  # noqa: F401
+from hale_llm.models import models_looped_retrofit as _looped_retrofit  # noqa: F401

@@ -9,6 +9,7 @@ from loguru import logger
 
 from hale_llm.config.experiment import apply_experiment_layout
 from hale_llm.config.schema import load_config
+from hale_llm.registry import get_variant
 from hale_llm.training.backends import get_trainer_backend
 from hale_llm.utils.logging import setup_logging
 
@@ -99,6 +100,11 @@ def main() -> None:
             cfg.train.lean.precision = args.precision
         if args.trainer is not None:
             cfg.train.trainer = args.trainer
+        if getattr(get_variant(cfg.variant), "training_free", False):
+            raise ValueError(
+                f"variant {cfg.variant} is training-free (it loops blocks of an already trained checkpoint at inference); "
+                "train its base model instead and use hale-llm-eval / hale-llm-sample with this config"
+            )
         if args.dry_run:
             _dry_run(cfg)
             return
