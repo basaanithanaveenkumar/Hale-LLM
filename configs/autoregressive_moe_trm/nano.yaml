@@ -1,0 +1,32 @@
+# Tiny Recursive Model (Jolicoeur-Martineau 2025, arXiv 2510.04871; docs/looped_trm.md), adapted to causal next-token
+# prediction on TinyStories. ONE network of 2 post-norm blocks is reused for everything: per supervision step it runs
+# T x (n + 1) = 3 x 7 = 21 times (14 of them without gradient), and up to N_sup = 16 supervision steps run per batch, so
+# a training batch costs up to 16 x 21 = 336 network calls (672 block passes) and validation / generation always 336.
+inherits: ../autoregressive_moe/nano.yaml
+variant: autoregressive_moe_trm
+
+model:
+  ffn_type: moe                   # moe (default here) | mlp: the paper uses a dense SwiGLU MLP (its appendix: MoE "decreased generalization")
+  n_layers: 2                     # blocks of the one tiny network (the paper's "2-layer network")
+  dropout: 0.0                    # the code has no dropout
+  ffn_activation: swiglu          # dense `mlp` FFN: SwiGLU as in the code
+  d_ff: 512                       # dense FFN width: the code's round(4 * 192 * 2 / 3) rounded up to 256 = 512
+  moe_hidden_dim: 384             # expert width of the MoE nano model (otherwise d_ff)
+  tie_embeddings: false           # the paper's appendix: tying embedding and head "led to a massive generalization drop"
+  trm_latent_steps: 6             # n: latent updates z = net(x + y + z) per recursion
+  trm_recursions: 3               # T: recursions per supervision step, the first T - 1 without gradient
+  trm_supervision_steps: 16       # N_sup: maximum deep-supervision steps (halt_max_steps)
+  # trm_eval_supervision_steps: 16  # steps at validation / generation (default N_sup, as in the code); fewer is cheaper
+  trm_halt_exploration_prob: 0.1  # halt_exploration_prob
+  trm_halt_loss_weight: 0.5       # weight of the halting BCE (code 0.5; paper pseudocode 1)
+  trm_norm_eps: 1.0e-5            # epsilon of the parameter-free post-norm RMSNorm
+  trm_ema: false                  # true = evaluate / generate with an EMA of the weights (the paper's runs use it)
+  trm_ema_rate: 0.999
+
+train:
+  loss_type: ce                   # ce | stablemax: the paper trains with stable-max; ce keeps the loss comparable to the other variants
+
+experiment:
+  enabled: true
+  root: data/experiments
+  name: autoregressive_moe_trm_nano

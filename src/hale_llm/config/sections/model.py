@@ -197,6 +197,19 @@ class ModelConfig(StrictModel):
     # middle_repeat = every window slot runs block n_layers // 2 (needs retrofit_repeats: 1)
     retrofit_mode: Literal["block", "loop_parallel", "middle_repeat"] = "block"
 
+    # Tiny Recursive Model (variant `autoregressive_moe_trm`, Jolicoeur-Martineau 2025, arXiv 2510.04871; docs/looped_trm.md):
+    # ONE tiny network of n_layers post-norm blocks updates a latent z (n times, z = net(x + y + z)) and then the answer y
+    # (y = net(y + z)); that is repeated T times (T - 1 without gradient), and up to N_sup supervision steps carry (y, z).
+    trm_latent_steps: int = 6  # n (L_cycles in the official code): latent updates per recursion
+    trm_recursions: int = 3  # T (H_cycles): recursions per supervision step, the first T - 1 without gradient
+    trm_supervision_steps: int = 16  # N_sup (halt_max_steps): maximum deep-supervision steps per batch
+    trm_eval_supervision_steps: int | None = None  # steps at validation / generation; None = trm_supervision_steps (the code)
+    trm_halt_exploration_prob: float = 0.1  # halt_exploration_prob: chance a position gets a random minimum of 2..N_sup steps
+    trm_halt_loss_weight: float = 0.5  # weight of the halting BCE (0.5 in the code, 1 in the paper's pseudocode)
+    trm_norm_eps: float = 1e-5  # epsilon of the parameter-free post-norm RMSNorm (rms_norm_eps)
+    trm_ema: bool = False  # keep an EMA of the weights and evaluate / generate with it (ema=True in the README runs)
+    trm_ema_rate: float = 0.999  # ema_rate
+
     # Offset-conditioned MTP (off by default = the DeepSeek-V3 depths above). With it on, ONE MTP module replaces the `mtp_depth`
     # chained depths, and every training step each sequence gets an offset n in 1..mtp_depth (so `mtp_depth` is the number
     # of offsets, N). At position t the module reads the trunk state h(t), the real token x(t+n) and a learned embedding of n,
@@ -328,6 +341,19 @@ class ModelConfig(StrictModel):
             )
         if self.retrofit_repeats < 1:
             raise ValueError(f"retrofit_repeats={self.retrofit_repeats} must be at least 1")
+        trm_counts = (self.trm_latent_steps, self.trm_recursions, self.trm_supervision_steps)
+        if min(trm_counts) < 1 or (self.trm_eval_supervision_steps is not None and self.trm_eval_supervision_steps < 1):
+            raise ValueError(
+                "trm_latent_steps, trm_recursions, trm_supervision_steps and trm_eval_supervision_steps must be at least 1"
+            )
+        if not 0.0 <= self.trm_halt_exploration_prob <= 1.0:
+            raise ValueError(f"trm_halt_exploration_prob={self.trm_halt_exploration_prob} must be between 0 and 1")
+        if self.trm_halt_loss_weight < 0:
+            raise ValueError(f"trm_halt_loss_weight={self.trm_halt_loss_weight} cannot be negative")
+        if self.trm_norm_eps <= 0:
+            raise ValueError(f"trm_norm_eps={self.trm_norm_eps} must be positive")
+        if not 0.0 < self.trm_ema_rate < 1.0:
+            raise ValueError(f"trm_ema_rate={self.trm_ema_rate} must be strictly between 0 and 1")
         if self.mtp_depth < 1:
             raise ValueError(f"mtp_depth={self.mtp_depth} must be at least 1")
         if self.mtp_loss_weight < 0 or (self.mtp_loss_weight_final is not None and self.mtp_loss_weight_final < 0):
