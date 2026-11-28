@@ -11,8 +11,12 @@ from torch import nn
 # the MoE routers, the looped model's injection (A, Delta, B) and readout matrices, which are trained with AdamW (as in the Parcae paper). Whole segments are matched, because the
 # attention heads live under ``heads.<i>`` and must stay on Muon. ``lora``: the low-rank LoRA factors of the relaxed
 # recursive model (rank-r A / B matrices), trained with AdamW as in that paper (arXiv 2410.20672, Appendix E).
+# ``expert_selection``: the MoEUT routing matrices (arXiv 2405.16039), also trained with AdamW.
 _NON_HIDDEN_SEGMENTS = frozenset(
-    {"token_emb", "lm_head", "positional", "gate", "noise_gate", "offset_emb", "injection", "readout", "lora"}
+    {
+        "token_emb", "lm_head", "positional", "gate", "noise_gate", "offset_emb", "injection", "readout",
+        "lora", "expert_selection",
+    }
 )
 
 

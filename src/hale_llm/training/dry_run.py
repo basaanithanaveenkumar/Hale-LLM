@@ -142,6 +142,8 @@ class DryRun:
             model = get_variant(self._cfg.variant)(vocab_size=vocab_size, cfg=self._cfg)
         total = sum(p.numel() for p in model.parameters())
         model_cfg = self._cfg.model
+        if hasattr(model, "active_parameter_count"):  # a variant whose experts are not DeepseekMoE counts its own
+            return total, model.active_parameter_count()
         if model_cfg.ffn_type != "moe":
             return total, total
         # Every block with a mixture of experts: the trunk's, and the MTP depths' when the variant has them.
