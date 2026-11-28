@@ -26,7 +26,7 @@ comparison.
 |---|---|---|
 | Parcae, Prairie et al. 2026, arXiv 2604.12946, Sec. 2.1 and Table 1 | Defines the addition baseline `h_{t+1} = R(h_t + e)` (`A_bar = B_bar = I`, marginally stable) on the prelude / recurrent / coda layout. It cites Yang et al. for addition. | **Primary reference.** It is the cleanest statement of the ablation and uses our layout. Everything except the injection is kept as in our Parcae variant. |
 | Yang et al. 2023, "Looped Transformers are Better at Learning Learning Algorithms", arXiv 2311.12424; code at github.com/Leiay/looped_transformer, `scripts/models.py` `TransformerModelLooped` | `output = zeros_like(embeds)`, then every loop `output = self._backbone(inputs_embeds=output + embeds)`. `_backbone` is a GPT-2 whose last op is `ln_f`, so the state is normalised after every loop. `embeds = read_in(x)` is not normalised. Loops before `n_loops - n_loop_window` run under `no_grad`. | The original additive code. Its differences are config switches: `additive_state_init: zero`, `additive_prelude_norm: false`, `additive_state_norm: true`. |
-| Geiping et al. 2025, arXiv 2502.05171; code at github.com/seal-rg/recurrent-pretraining, `recpre/model_dynamic.py` `core_block_forward` | `injection_type == "add"`: `x = x + input_embeds`, with the state from `initialize_state` (`like-init`, `normal`, `zero`, ...). Their main model uses a concatenation adapter instead. The paper says addition "works equally well for smaller models", but concatenation is better at scale (Sec. 3.2). Their first large run, with `s + e`, collapsed (Sec. 4.3), though other settings changed in that run too. | Confirms the operation, and that the random state works with addition. Its setting is `additive_prelude_norm: false` with the default random state. |
+| Geiping et al. 2025, arXiv 2502.05171; code at github.com/seal-rg/recurrent-pretraining, `recpre/model_dynamic.py` `core_block_forward` | `injection_type == "add"`: `x = x + input_embeds`, with the state from `initialize_state` (`like-init`, `normal`, `zero`, ...). Their main model uses a concatenation adapter instead. The paper says addition "works equally well for smaller models", but concatenation is better at scale (Sec. 3.2). Their first large run, with `s + e`, collapsed (Sec. 4.3), though other settings changed in that run too. | Confirms the operation, and that a random state works with addition. There is **no exact switch** for its setting. Its blocks are sandwich-normalised (a norm on each sublayer's output too), so `e` and the state already come out of a norm. Its `ln_f` runs once after the loop, not inside it. The nearest preset is our default (random state, `additive_prelude_norm: true`, `additive_state_norm: false`), which still differs in the block norm placement. |
 
 Yang et al. is a regression task on in-context examples, not language modelling. So the primary
 reference is Parcae's definition of the addition baseline, which is already in our autoregressive
@@ -75,19 +75,39 @@ because their routing cannot be trained.
 
 | Source | Our code |
 |---|---|
-| Parcae Sec. 2.1: `h_{t+1} = R(h_t + e)`; Table 1: `A_bar = I, B_bar = I` | `nn/looped_additive/additive_injection.py:25`, used at `additive_looped_backbone.py:40` |
+| Parcae Sec. 2.1: `h_{t+1} = R(h_t + e)`; Table 1: `A_bar = I, B_bar = I` | `nn/looped_additive/additive_injection.py:25`, used at `additive_looped_backbone.py:47` |
 | Yang `models.py` `f`: `self._backbone(inputs_embeds=output + embeds)` | the same line, `additive_injection.py:25` |
 | Geiping `model_dynamic.py` `core_block_forward`: `x = x + input_embeds` | the same line, `additive_injection.py:25` |
-| Yang `forward`: `output = torch.zeros_like(embeds)` | `additive_state_init: zero`, `additive_looped_backbone.py:76` |
-| Parcae `h_0 ~ N(0, sigma^2)`, Table 17/18 "like-init"; Geiping `initialize_state` `like-init` | `additive_state_init: random`, the inherited `LoopedBackbone._initial_state` |
-| Parcae Eq. 3 `e = LN(P(s))` | `additive_prelude_norm: true`, the inherited `prelude_norm` |
-| Yang: `e = read_in(x)` with no norm; Geiping: `input_embeds` straight from the prelude | `additive_prelude_norm: false`, `additive_looped_backbone.py:43` |
-| Yang: `ln_f` is the last op of `_backbone`, i.e. inside every loop | `additive_state_norm: true`, `additive_looped_backbone.py:45` and `_recurrent_step` (line 82) |
+| Yang `forward`: `output = torch.zeros_like(embeds)` | `additive_state_init: zero`, `additive_looped_backbone.py:83` |
+| Parcae `h_0 ~ N(0, sigma^2)`, Table 17/18 "like-init" | `additive_state_init: random`, the inherited `LoopedBackbone._initial_state` (a plain normal; see the note below) |
+| Parcae Eq. 3 `e = LN(P(s))` (a Parcae stabiliser, Appendix J) | `additive_prelude_norm: true`, the inherited `prelude_norm` |
+| Yang: `e = read_in(x)` with no norm | `additive_prelude_norm: false`, `additive_looped_backbone.py:50` |
+| Geiping: sandwich-normed blocks, `ln_f` once after the loop | no exact switch (see the table above) |
+| Yang: `ln_f` is the last op of `_backbone`, i.e. inside every loop | `additive_state_norm: true`, `additive_looped_backbone.py:52` and `_recurrent_step` (line 89) |
 | Parcae per-sequence Poisson depth, `mu_bwd = ceil(mu_rec / 2)` | inherited: `looped/looped_backbone.py:86`, `:200`, `:215` |
 | Yang / Geiping: early loops under `torch.no_grad()` | inherited: `looped/looped_backbone.py:215` |
-| MoE balancing over every gradient loop (our addition) | `additive_looped_backbone.py:70-72`, `models_looped_additive/loss.py:31` |
+| MoE balancing over every gradient loop (our addition) | `additive_looped_backbone.py:77-79`, `models_looped_additive/loss.py:31` |
+
+## Presets
+
+- `nano.yaml`: our Parcae variant with only the injection swapped. Its prelude norm `e = LN(P(s))` is one of
+  Parcae's own stabilisers, so this is "Parcae minus the stable injection", not the bare addition baseline.
+- `yang.yaml`: Yang et al.'s setting, `h_0 = 0`, raw prelude output, a norm after every loop.
 
 ## What the sources do not say, and where we differ
+
+- **Initial state.** Geiping's `like-init` (which Parcae cites in Tables 17/18) draws a *truncated*
+  normal, cut at 3 std. Our inherited random state is a plain normal with the same std,
+  `sqrt(2 / (5 d))`. At evaluation it is one fixed table seeded by `loop_state_seed`, so validation and
+  generation are deterministic and causal.
+- **Sequences waiting to start are routed.** With mixed per-sequence depths, a sequence with fewer
+  loops sits out the first rounds. It still goes through the recurrent blocks every round, at
+  `h_0 + e`, and `_run_loops` then throws that output away. Its tokens therefore count in that
+  round's MoE balancing statistics. We do not weight them out: `DeepseekMoE` computes its statistics
+  over every token it sees.
+- **MoE logs.** The per-layer `moe/layerN` routing logs read each layer's last call, so for the
+  recurrent layers they show only the last loop's routing. The balancing *loss* covers every
+  gradient loop, but the logs do not.
 
 - **No paper gives an empirical run of the addition baseline in Parcae's exact setting.** The
   definition is from Sec. 2.1 and Table 1. We assume the rest of the setup is Parcae's (random

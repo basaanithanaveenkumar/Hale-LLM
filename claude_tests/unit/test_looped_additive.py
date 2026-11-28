@@ -57,15 +57,6 @@ def test_the_injection_is_a_parameter_free_sum():
     assert torch.equal(injection(h, e), h + e) and not list(injection.parameters())
 
 
-def test_the_injection_is_marginally_stable_the_linear_system_grows_without_bound():
-    """A_bar = I: the linear system h' = h + e (R_bar dropped) has no fixed point and grows linearly (Parcae Table 1)."""
-    e = torch.randn(1, 1, 16)
-    h = torch.zeros(1, 1, 16)
-    for _ in range(100):
-        h = AdditiveInjection()(h, e)
-    assert torch.allclose(h, 100 * e, atol=1e-4)
-
-
 # ----------------------------------------------------------------------------- configuration and construction
 def test_the_nano_config_loads_and_matches_parcae_except_for_the_injection():
     additive = load_config(f"configs/{VARIANT}/nano.yaml")
@@ -172,6 +163,18 @@ def test_zero_initial_state_is_zero_in_training_and_evaluation():
         assert torch.equal(bb._initial_state(2, S, like), torch.zeros(2, S, D))
 
 
+def test_random_initial_state_is_fresh_noise_in_training_and_the_fixed_table_in_evaluation():
+    bb = _model(state_init="random").backbone
+    like = torch.randn(4, S, D)
+    bb.train()
+    first, second = bb._initial_state(4, S, like), bb._initial_state(4, S, like)
+    assert not torch.equal(first, second)  # a new draw every call
+    assert float(first.std()) == pytest.approx(bb.state_std, rel=0.15)  # sqrt(2 / (5 d)) "like-init" scale
+    bb.eval()
+    fixed = bb._initial_state(4, S, like)
+    assert torch.equal(fixed, (bb.eval_state[:S][None].expand(4, -1, -1) * bb.state_std))
+
+
 def test_the_first_loop_from_a_zero_state_sees_exactly_e():
     """Yang et al.: z_0 = 0, so the first loop's input is the injected input itself."""
     bb = _model(state_init="zero").backbone.eval()
@@ -264,6 +267,30 @@ def test_the_balancing_loss_covers_every_gradient_loop_not_only_the_last():
     assert torch.allclose(bb.moe_balance_loss.detach(), expected, atol=1e-6)
 
 
+def test_the_balancing_loss_with_mixed_per_sequence_depths():
+    """Depths 2, 5, 3, 1 in one batch: 5 rounds, the last mu_bwd = 3 with a gradient. Every round routes the WHOLE batch
+    (sequences that have not started yet included, as documented) and the loss averages exactly the gradient rounds."""
+    model = _model(ffn="moe", mean=5, backprop=3).train()
+    bb = model.backbone
+    bb.sampler.sample = lambda batch_size, device="cpu": torch.tensor([2, 5, 3, 1], device=device)
+    recorded = []  # (grad enabled?, tokens routed, loss) for every call of a recurrent MoE layer
+    for layer in bb.recurrent.modules():
+        if isinstance(layer, DeepseekMoE):
+            layer.register_forward_hook(
+                lambda m, i, o: recorded.append((torch.is_grad_enabled(), i[0].shape[0], m.aux_loss.detach()))
+            )
+    model({"input_ids": _ids(4, seed=7)})
+
+    n_layers = len(recorded) // 5  # 5 rounds = max depth
+    rounds = [recorded[i : i + n_layers] for i in range(0, len(recorded), n_layers)]
+    assert [r[0][0] for r in rounds] == [False, False, True, True, True]
+    assert all(rows == 4 for r in rounds for _, rows, _ in r)  # waiting sequences are routed too
+    per_round = [sum(loss for _, _, loss in r) for r in rounds[2:]]
+    expected = auxiliary_loss(bb.prelude) + auxiliary_loss(bb.coda) + torch.stack(per_round).mean()
+    assert bb._gradient_loops == 3
+    assert torch.allclose(bb.moe_balance_loss.detach(), expected, atol=1e-6)
+
+
 def test_every_gradient_loop_gets_a_gradient_from_the_balancing_loss():
     """The balancing term must reach the router through every gradient loop (it is not detached)."""
     model = _model(ffn="moe", mean=3, backprop=3).train()
@@ -338,6 +365,27 @@ def test_the_real_trainer_trains_the_additive_model(tiny_tokenizer, tmp_path):
     state = torch.load(cfg.train.checkpoint_path, weights_only=False)["model_state_dict"]
     fresh = get_variant(cfg.variant)(vocab_size=state["backbone.token_emb.weight"].size(0), cfg=cfg)
     fresh.load_state_dict(state)
+
+
+@pytest.mark.parametrize("ffn", ["mlp", "moe"])
+def test_a_checkpoint_round_trips_with_the_yang_switches(ffn, tmp_path):
+    """No prelude norm (an Identity, no weights) and a state norm (extra weights): save, reload strictly, same logits."""
+    kwargs = dict(ffn=ffn, state_init="zero", prelude_norm=False, state_norm=True)
+    a, b = _model(seed=1, **kwargs).eval(), _model(seed=2, **kwargs).eval()
+    path = tmp_path / "model.pt"
+    torch.save(a.state_dict(), path)
+    state = torch.load(path, weights_only=True)
+    assert any(k.startswith("backbone.state_norm.") for k in state)
+    assert not any(k.startswith("backbone.prelude_norm.") for k in state)
+    b.load_state_dict(state)  # strict
+    with torch.no_grad():
+        assert torch.equal(a({"input_ids": _ids()}), b({"input_ids": _ids()}))
+
+
+def test_the_yang_preset_loads():
+    m = load_config(f"configs/{VARIANT}/yang.yaml").model
+    assert (m.additive_state_init, m.additive_prelude_norm, m.additive_state_norm) == ("zero", False, True)
+    assert m.ffn_type == "moe" and m.loop_mean_recurrence == 8
 
 
 def test_generation_works(tiny_tokenizer):

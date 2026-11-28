@@ -68,9 +68,11 @@ class ModelConfig(StrictModel):
     # Additive-injection looped transformer (variant `autoregressive_moe_looped_additive`): the "addition" baseline of Parcae
     # (arXiv 2604.12946, Sec. 2.1 / Table 1), h_{t+1} = R(h_t + e), as in Yang et al. 2023 (arXiv 2311.12424) and the "add"
     # injection of Geiping et al. 2025 (arXiv 2502.05171). Reuses every loop_* field above except loop_decay_init. The defaults
-    # match Parcae's setting, so the injection is the only difference; the other values give the variants of the sources.
-    additive_state_init: Literal["random", "zero"] = "random"  # h_0: random = Parcae/Geiping "like-init"; zero = Yang et al.
-    additive_prelude_norm: bool = True  # e = LN(P(s)) as in Parcae; false = the raw prelude output (Yang et al., Geiping et al.)
+    # keep the rest of OUR Parcae variant (including its prelude norm, one of Parcae's own stabilisers, Appendix J), so the
+    # injection is the only difference between the two runs. Yang et al.'s setting is zero / false / true (configs/.../yang.yaml).
+    # Geiping et al. has no exact switch: its sandwich-normed blocks already normalise e and the state, and ln_f runs once after the loop.
+    additive_state_init: Literal["random", "zero"] = "random"  # h_0: random = Parcae's (plain normal); zero = Yang et al.
+    additive_prelude_norm: bool = True  # e = LN(P(s)), Parcae's stabiliser; false = the raw prelude output (Yang et al.)
     additive_state_norm: bool = False  # true = a norm after every loop, h_{t+1} = LN(R(h_t + e)) (Yang et al.'s ln_f inside f)
 
     # Offset-conditioned MTP (off by default = the DeepSeek-V3 depths above). With it on, ONE MTP module replaces the `mtp_depth`

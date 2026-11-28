@@ -19,18 +19,25 @@ class AdditiveLoopedBackbone(LoopedBackbone):
     per-sequence Poisson depth, the truncated backprop through the last ``mu_bwd`` loops, the readout matrix, the weight
     init scaled by the effective depth and the fixed evaluation state. Only these three things change::
 
-        e       = LN(P(s))              or P(s) when additive_prelude_norm is false (Yang et al., Geiping et al.)
+        e       = LN(P(s))              or P(s) when additive_prelude_norm is false (Yang et al.)
         h_0     ~ N(0, sigma^2)         or 0 when additive_state_init is "zero" (Yang et al.)
         h_{t+1} = R(h_t + e)            or LN'(R(h_t + e)) when additive_state_norm is true (Yang et al.'s ln_f inside f)
 
-    ``LN'`` is a second norm with its own weights, shared by every loop, like Yang et al.'s ``ln_f`` of the looped GPT-2.
+    The defaults keep Parcae's prelude norm (one of Parcae's own stabilisers) so that only the injection differs from
+    the Parcae variant. ``LN'`` is a second norm with its own weights, shared by every loop, like Yang et al.'s ``ln_f``
+    of the looped GPT-2. Geiping et al.'s "add" setting has no exact switch: their sandwich-normed blocks normalise
+    ``e`` and the state already, and their ``ln_f`` runs once after the loop.
 
     MoE balancing: ``DeepseekMoE`` keeps only the loss of its LAST call, so after the forward pass the recurrent
     experts would only show the last loop's routing. This backbone therefore sums the recurrent unit's balancing loss
     after every loop that runs with a gradient and exposes ``moe_balance_loss`` = prelude + coda +
     (sum over gradient loops) / (number of gradient loops). The average is not in any of the sources (none of them use
     MoE); chosen here because it keeps the term on the same scale as the plain MoE model's whatever ``mu_bwd`` is, and
-    loops without a gradient cannot be trained by it anyway.
+    loops without a gradient cannot be trained by it anyway. With mixed per-sequence depths, a sequence that has not
+    started yet still goes through the recurrent blocks in every round (its output is then discarded by
+    ``_run_loops``), so its tokens are routed and counted in that round's balancing statistics. Not in the sources;
+    kept because ``DeepseekMoE`` computes its statistics over all tokens it sees and the
+    routing of those tokens is real router behaviour on a valid input (``h_0 + e``), so balancing it is harmless.
     """
 
     def __init__(self, vocab_size: int, model_cfg) -> None:
