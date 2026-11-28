@@ -1,0 +1,18 @@
+# MXFP8 training (TorchTitan's MXFP8Linear, on torchao kernels) on the looped MoE nano model.
+# Needs a Blackwell GPU (SM100: B200, GB200, B300) and the lowp extra: uv sync --extra lowp
+# Every 32 values share one power-of-two scale, so linears whose widths are multiples of 32 are
+# converted: at nano widths that is the attention output projections and every expert matrix
+# (192 <-> 384); the 48-wide per-head q/k/v projections, the routers and the head stay in bf16.
+# See docs/low_precision_torchao.md.
+inherits: ../autoregressive_moe_looped/nano.yaml
+device: cuda                      # nano.yaml targets mps, which has no MX kernels
+
+train:
+  lean:
+    precision: bf16               # everything outside the converted linears runs under bf16 autocast
+    low_precision:
+      recipe: torchao_mxfp8
+      skip_modules: [lm_head]
+
+experiment:
+  name: autoregressive_moe_looped_nano_torchao_mxfp8
