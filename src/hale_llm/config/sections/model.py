@@ -70,6 +70,16 @@ class ModelConfig(StrictModel):
     # Table 17); effective_depth = N(0, 0.02) with residual outputs at 0.02 / sqrt(2 (prelude + recurrent mu_rec + coda)).
     loop_init: Literal["scaled_zero", "small_init", "effective_depth"] = "scaled_zero"
 
+    # Additive-injection looped transformer (variant `autoregressive_moe_looped_additive`): the "addition" baseline of Parcae
+    # (arXiv 2604.12946, Sec. 2.1 / Table 1), h_{t+1} = R(h_t + e), as in Yang et al. 2023 (arXiv 2311.12424) and the "add"
+    # injection of Geiping et al. 2025 (arXiv 2502.05171). Reuses every loop_* field above except loop_decay_init. The defaults
+    # keep the rest of OUR Parcae variant (including its prelude norm, one of Parcae's own stabilisers, Appendix J), so the
+    # injection is the only difference between the two runs. Yang et al.'s setting is zero / false / true (configs/.../yang.yaml).
+    # Geiping et al. has no exact switch: its sandwich-normed blocks already normalise e and the state, and ln_f runs once after the loop.
+    additive_state_init: Literal["random", "zero"] = "random"  # h_0: random = Parcae's (plain normal); zero = Yang et al.
+    additive_prelude_norm: bool = True  # e = LN(P(s)), Parcae's stabiliser; false = the raw prelude output (Yang et al.)
+    additive_state_norm: bool = False  # true = a norm after every loop, h_{t+1} = LN(R(h_t + e)) (Yang et al.'s ln_f inside f)
+
     # Offset-conditioned MTP (off by default = the DeepSeek-V3 depths above). With it on, ONE MTP module replaces the `mtp_depth`
     # chained depths, and every training step each sequence gets an offset n in 1..mtp_depth (so `mtp_depth` is the number
     # of offsets, N). At position t the module reads the trunk state h(t), the real token x(t+n) and a learned embedding of n,
@@ -131,6 +141,8 @@ class ModelConfig(StrictModel):
             raise ValueError(f"loop_mean_backprop={self.loop_mean_backprop} must be at least 1")
         if not 0.0 < self.loop_decay_init < 1.0:
             raise ValueError(f"loop_decay_init={self.loop_decay_init} must be strictly between 0 and 1")
+        if self.additive_state_init not in ("random", "zero"):  # also caught when set after loading (no assignment check)
+            raise ValueError(f"additive_state_init={self.additive_state_init!r} must be 'random' or 'zero'")
         if self.mtp_depth < 1:
             raise ValueError(f"mtp_depth={self.mtp_depth} must be at least 1")
         if self.mtp_loss_weight < 0 or (self.mtp_loss_weight_final is not None and self.mtp_loss_weight_final < 0):

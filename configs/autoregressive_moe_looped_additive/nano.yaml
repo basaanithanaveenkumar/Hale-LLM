@@ -1,0 +1,29 @@
+# Looped transformer with ADDITIVE input injection, h_{t+1} = R(h_t + e) (docs/looped_additive.md), on the nano MoE model.
+# The injection is the "addition" of Parcae (Sec. 2.1, Table 1: A_bar = B_bar = I, marginally stable). Everything else is kept
+# identical to configs/autoregressive_moe_looped/nano.yaml (split, depth sampling, truncated backprop, initial state, and the
+# prelude norm e = LN(P(s)), which is one of Parcae's OWN stabilisers, not part of the plain addition baseline), so the two
+# runs are a clean ablation of the injection alone. For Yang et al. 2023's original setting use yang.yaml next to this file.
+inherits: ../autoregressive_moe/nano.yaml
+variant: autoregressive_moe_looped_additive
+
+model:
+  ffn_type: moe                   # moe (default here) | mlp: dense blocks, as in all three source papers
+  # prelude + recurrent + coda must add up to n_layers (8). Leave all three out for thirds.
+  loop_prelude_layers: 2
+  loop_recurrent_layers: 4
+  loop_coda_layers: 2
+  loop_mean_recurrence: 8         # mu_rec: the training depth is drawn per sequence from Poisson(8)
+  # loop_mean_backprop: 4         # mu_bwd: only the last loops get a gradient (default ceil(mu_rec / 2) = 4)
+  loop_sampling: poisson          # poisson | fixed
+  # loop_eval_recurrence: 8       # loops at validation / generation (default mu_rec)
+  # loop_state_std: null          # std of the random h_0 (default sqrt(2 / (5 d_model)), "like-init")
+  # loop_state_seed: 0            # seed of the fixed h_0 used at evaluation
+  # loop_decay_init is not used: the additive injection has no A_bar to initialise.
+  additive_state_init: random     # random (Parcae's h_0, a plain normal) | zero (Yang et al. 2023)
+  additive_prelude_norm: true     # true: e = LN(P(s)) (a Parcae stabiliser, kept for the ablation) | false: raw prelude output (Yang et al.)
+  additive_state_norm: false      # true: h_{t+1} = LN(R(h_t + e)), Yang et al.'s ln_f inside the loop
+
+experiment:
+  enabled: true
+  root: data/experiments
+  name: autoregressive_moe_looped_additive_nano

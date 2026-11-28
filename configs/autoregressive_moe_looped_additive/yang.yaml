@@ -1,0 +1,12 @@
+# Yang et al. 2023 (arXiv 2311.12424, github.com/Leiay/looped_transformer) additive looping, on the nano MoE model:
+# z_0 = 0 and z_{t+1} = ln_f(R(z_t + e)), with the raw prelude output injected (no prelude norm).
+# Depth sampling, truncated backprop and the readout stay as in nano.yaml (see docs/looped_additive.md for what differs).
+inherits: nano.yaml
+
+model:
+  additive_state_init: zero
+  additive_prelude_norm: false
+  additive_state_norm: true
+
+experiment:
+  name: autoregressive_moe_looped_additive_yang
