@@ -1,8 +1,10 @@
 """Schedule maths of the lean trainer, and a short end-to-end run that writes a loadable checkpoint."""
 
 import pytest
+import torch
+from torch import nn
 
-from hale_llm.training.lean_trainer import lr_multiplier, train_lean
+from hale_llm.training.lean_trainer import _balance_loss_of, lr_multiplier, train_lean
 from hale_llm.config.schema import load_config
 from hale_llm.inference import load_session
 
@@ -19,6 +21,15 @@ def test_lr_multiplier_shape():
 
 def test_no_warmdown_stays_flat():
     assert lr_multiplier(99, 100, warmup_steps=0, warmdown_frac=0.0) == 1.0
+
+
+def test_balance_loss_prefers_the_loss_a_looped_backbone_collected():
+    """A looped backbone's own sum over its loops wins over the layers' last-call ``aux_loss``."""
+    model = nn.Module()
+    model.backbone = nn.Linear(2, 2)
+    assert float(_balance_loss_of(model)) == 0.0  # no MoE layers and nothing collected: zero
+    model.backbone.moe_balance_loss = torch.tensor(0.25)
+    assert float(_balance_loss_of(model)) == pytest.approx(0.25)
 
 
 def _cfg(tmp_path, optimizer):

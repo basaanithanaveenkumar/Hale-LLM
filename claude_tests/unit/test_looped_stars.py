@@ -28,6 +28,9 @@ def _cfg(mean=4, backprop=None, sampling="fixed", ffn="mlp", coef=0.1, start=0.0
     m.moe_hidden_dim, m.moe_router = 48, "topk"
     m.n_layers, m.loop_prelude_layers, m.loop_recurrent_layers, m.loop_coda_layers = 4, 1, 2, 1
     m.loop_mean_recurrence, m.loop_mean_backprop, m.loop_sampling = mean, backprop, sampling
+    # Parcae's default init (scaled_zero) makes every block the identity at the start, which would make most of the
+    # checks below vacuous (e.g. the Jacobian of an identity block does not depend on B), so these tests use small_init.
+    m.loop_init = "small_init"
     m.stars_coef, m.stars_start_fraction = coef, start
     for key, value in stars.items():
         setattr(m, f"stars_{key}", value)

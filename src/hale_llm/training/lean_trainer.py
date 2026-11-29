@@ -70,6 +70,17 @@ def lr_multiplier(step: int, total_steps: int, warmup_steps: int, warmdown_frac:
 
 
 @torch.no_grad()
+def _balance_loss_of(model) -> torch.Tensor:
+    """The MoE balancing loss the model's loss function actually added.
+
+    Looped backbones run their MoE layers several times per forward pass, and each run overwrites the layer's
+    ``aux_loss``; they therefore collect the loss over the loops themselves and expose it as ``moe_balance_loss``.
+    Every other backbone is read layer by layer with :func:`auxiliary_loss`.
+    """
+    collected = getattr(model.backbone, "moe_balance_loss", None)
+    return collected if collected is not None else auxiliary_loss(model.backbone)
+
+
 def validation_loss(model, loss_fn, loader, device: str, max_batches: int) -> float:
     """Mean loss over at most ``max_batches`` validation batches."""
     model.eval()
@@ -303,7 +314,7 @@ def train_lean(cfg: RunConfig, tokenizer=None, on_step: Callable[[int], None] | 
                 for name, value in getattr(plain_model, "loss_parts", {}).items():
                     part_sums[name] = part_sums.get(name, 0.0) + value / accum
                 if balance_coef:
-                    balance_loss += float(auxiliary_loss(plain_model.backbone).detach()) / accum
+                    balance_loss += float(_balance_loss_of(plain_model).detach()) / accum
             if not math.isfinite(step_loss):
                 raise FloatingPointError(f"non-finite loss at step {step}: {step_loss}")
 
@@ -343,7 +354,7 @@ def train_lean(cfg: RunConfig, tokenizer=None, on_step: Callable[[int], None] | 
             if precision.scaler.is_enabled():
                 scalars["train/loss_scale"] = precision.loss_scale
                 scalars["train/step_skipped"] = float(precision.step_skipped)
-            if balance_coef:
+            if balance_coef and "moe_balance_loss" not in part_sums:  # a model that reports its own value keeps it
                 # The optimised term sums the layers; log the per-layer mean, where 1.0 = even routing.
                 scalars["train/moe_balance_loss"] = balance_loss / cfg.model.n_layers
             tb.log_step(step + 1, scalars)

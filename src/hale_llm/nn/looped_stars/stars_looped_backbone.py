@@ -75,18 +75,21 @@ class StarsLoopedBackbone(LoopedBackbone):
             self._recurrent_balance.append(torch.stack([m.aux_loss for m in self._recurrent_moe]).sum())
         return new_state
 
-    def _run_loops(self, state, prelude_output, depths, mask_args) -> torch.Tensor:
-        """Parcae's loops (collecting the balancing loss), then the Jacobian penalty at the final state ``h_T``."""
+    def _run_loops(self, state, prelude_output, depths, mask_args) -> tuple[torch.Tensor, torch.Tensor]:
+        """Parcae's loops (collecting the balancing loss), then the Jacobian penalty at the final state ``h_T``.
+
+        Parcae's ``_run_loops`` returns ``(state, recurrent_balance)``; the pair is passed through unchanged.
+        """
         # 1. The real loops: only these count for the balancing loss.
         self._recurrent_balance = []
         self._collect_balance = self.training
         try:
-            state = super()._run_loops(state, prelude_output, depths, mask_args)  # [B, S, D]
+            state, recurrent_balance = super()._run_loops(state, prelude_output, depths, mask_args)  # [B, S, D], []
         finally:
             self._collect_balance = False
         # 2. The penalty of one more step from h_T (it calls the recurrent blocks again, outside the collection).
         self.jacobian_penalty = self._jacobian_penalty(state, prelude_output, mask_args)
-        return state
+        return state, recurrent_balance
 
     # ----- the two extra losses -----
     def penalty_enabled(self) -> bool:

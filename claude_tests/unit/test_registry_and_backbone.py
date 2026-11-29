@@ -10,7 +10,12 @@ from hale_llm.runtime import format_model_summary
 
 def test_registry_has_all_variants():
     assert set(MODELS) == {
-        "autoregressive", "autoregressive_moe", "autoregressive_mtp", "autoregressive_moe_mtp", "autoregressive_moe_looped",
+        "autoregressive", "autoregressive_moe", "autoregressive_mtp", "autoregressive_moe_mtp",
+        # Looped variants: Parcae and the variants compared against it.
+        "autoregressive_moe_looped", "autoregressive_moe_looped_additive", "autoregressive_moe_looped_stars",
+        "autoregressive_moe_fully_looped", "autoregressive_moe_ut_act", "autoregressive_moe_huginn",
+        "autoregressive_moe_ouro", "autoregressive_moe_trm", "autoregressive_moe_relaxed",
+        "autoregressive_moe_moeut", "autoregressive_moe_retrofit",
     }
 
 
