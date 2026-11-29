@@ -309,9 +309,9 @@ def test_per_sequence_depths_in_one_batch_equal_running_each_sequence_alone():
             x = block(x, positions, None, None)
         e = bb.prelude_norm(x)
         h0 = bb._initial_state(4, S, e)
-        batched = bb._run_loops(h0, e, depths, (positions, None, None))
+        batched, _ = bb._run_loops(h0, e, depths, (positions, None, None))
         for row in range(4):
-            alone = bb._run_loops(h0[row : row + 1], e[row : row + 1], depths[row : row + 1], (positions, None, None))
+            alone, _ = bb._run_loops(h0[row : row + 1], e[row : row + 1], depths[row : row + 1], (positions, None, None))
             assert torch.allclose(batched[row : row + 1], alone, atol=1e-5), row
 
 
@@ -459,3 +459,34 @@ def test_the_spectral_radius_stays_below_one_during_real_training(tiny_tokenizer
     delta = torch.nn.functional.softplus(state["backbone.injection.delta_raw"])
     decay = torch.exp(delta * -torch.exp(state["backbone.injection.log_a"]))
     assert float(decay.max()) <= 1.0 and bool((decay > 0).all())
+
+
+# ----------------------------------------------------------------------------- the MoE balancing loss over the loops
+def test_the_balancing_loss_averages_the_loops_that_get_a_gradient():
+    """prelude + coda once, plus the mean over the last mu_bwd loops of the recurrent layers' summed loss."""
+    from hale_llm.nn.moe.deepseek_moe import DeepseekMoE
+
+    model = _model(ffn="moe", mean=6, backprop=2, sampling="fixed").train()
+    seen = {name: [] for name, m in model.named_modules() if isinstance(m, DeepseekMoE)}
+    for name, module in model.named_modules():
+        if isinstance(module, DeepseekMoE):
+            module.register_forward_hook(lambda mod, args, out, key=name: seen[key].append(mod.aux_loss.detach()))
+
+    model({"input_ids": _ids(3)})
+
+    once = lambda prefix: sum(v[0] for k, v in seen.items() if k.startswith(prefix))  # noqa: E731
+    recurrent_runs = [v for k, v in seen.items() if k.startswith("backbone.recurrent")]
+    assert all(len(runs) == 6 for runs in recurrent_runs)  # each recurrent layer really ran once per loop
+    last_two = sum(sum(runs[-2:]) for runs in recurrent_runs) / 2
+    expected = once("backbone.prelude") + once("backbone.coda") + last_two
+    assert float(model.backbone.moe_balance_loss) == pytest.approx(float(expected), rel=1e-5)
+
+
+def test_the_balancing_loss_reaches_the_router_of_every_looped_layer_and_is_absent_in_eval():
+    model = _model(ffn="moe", mean=3, backprop=2, sampling="fixed").train()
+    get_loss("autoregressive_moe_looped")(model, _batch(_ids(4, seed=3))).backward()
+    routers = [p.grad for n, p in model.named_parameters() if "backbone.recurrent" in n and "gate" in n]
+    assert routers and all(g is not None and g.abs().sum() > 0 for g in routers)
+    model.eval()
+    model({"input_ids": _ids(2)})
+    assert model.backbone.moe_balance_loss is None

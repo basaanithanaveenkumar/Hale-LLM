@@ -175,7 +175,7 @@ These are decisions of this implementation, not statements of the paper:
 | `h_0` at evaluation | one fixed noise table `[max_length, d]` shared by the batch | a validation loss must not change between calls, and the logits of a prefix must not change when tokens are appended |
 | Layer split | thirds of `model.n_layers` (prelude, recurrent, coda), or set explicitly | the paper's Table 18 loops "the middle third" (6 layers: 2/2/2) |
 | Residual init scale | `0.02 / sqrt(2 x effective depth)`, effective depth = prelude + recurrent x `mu_rec` + coda | keeps the residual stream from growing with the number of loops |
-| MoE balancing loss | the value of the last loop of each layer | the blocks are re-run, each run overwrites it |
+| MoE balancing loss | prelude and coda once, plus the mean over the loops that get a gradient of the recurrent layers' summed loss (`LoopedBackbone.moe_balance_loss`) | the blocks are re-run and each run overwrites `aux_loss`, so reading it after the pass would only see the last loop; the paper does not cover MoE |
 
 The paper's Algorithm 1 writes `R(h_t, e)` inside the update of `h_t` (a typo for `h_{t-1}`); the code follows Eq. (1).
 

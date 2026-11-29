@@ -10,15 +10,22 @@ SAMPLING_MODES = ("poisson", "fixed")
 
 
 class RecurrenceSampler:
-    """Draws the number of loops ``T`` of every sequence, and says how many of the last loops get a gradient.
+    """Draws the loop count ``T`` of every sequence, and knows how many of the last loops get a gradient.
 
-    Parcae (Sec. 2.1, 4.2 and Algorithm 2/4) samples the depth ``T ~ Lambda(mu_rec)`` *per sequence* instead of per batch,
-    which reduces loss spikes, and it parameterises ``Lambda`` by ``mu_rec`` alone: the backward pass is truncated to the
-    last ``mu_bwd`` loops *after* ``T`` was drawn (it does not shift the distribution of ``T``). ``mu_bwd = ceil(mu_rec / 2)``.
+    Following Parcae (Sec. 2.1, 4.2, Algorithms 2 and 4):
 
-    * ``"poisson"``: ``T ~ Poisson(mu_rec)``, then clamped to at least 1 (a draw of 0 would skip the recurrent blocks; the
-      paper does not say how it avoids that, it has probability ``exp(-mu_rec)``, about 3e-4 for 8).
-    * ``"fixed"``: ``T = mu_rec`` for everyone (for tests and ablations).
+    * ``T`` is drawn **per sequence**, not once per batch. Averaging over several depths in one batch gives a
+      better estimate of the training objective and the paper found it removes loss spikes.
+    * The distribution depends on ``mu_rec`` alone: ``T`` is drawn first, and only afterwards is the backward pass
+      cut to the last ``mu_bwd`` loops. (Making the draw depend on ``mu_bwd`` hurt extrapolation in the paper.)
+    * ``mu_bwd`` defaults to ``ceil(mu_rec / 2)``.
+
+    Modes:
+
+    * ``"poisson"``: ``T ~ Poisson(mu_rec)``, then raised to at least 1. A draw of 0 would skip the recurrent blocks
+      entirely. The paper does not say how it avoids that; it happens with probability ``exp(-mu_rec)``
+      (about 3 in 10,000 for ``mu_rec = 8``). The official code clamps to 1 as well.
+    * ``"fixed"``: ``T = mu_rec`` for everyone (tests and ablations).
     """
 
     def __init__(self, mean_recurrence: int, mean_backprop: int | None = None, mode: str = "poisson") -> None:
@@ -33,11 +40,11 @@ class RecurrenceSampler:
         self.mode = mode
 
     def sample(self, batch_size: int, device: torch.device | str = "cpu") -> torch.Tensor:
-        """``T`` for each of ``batch_size`` sequences, ``[B]`` int64, each at least 1."""
+        """The loop count of each of ``batch_size`` sequences, ``[B]`` int64, every entry at least 1."""
         if self.mode == "fixed":
             depths = torch.full((batch_size,), self.mean_recurrence, dtype=torch.long)
         else:
-            # Drawn on the CPU with the global generator (so torch.manual_seed controls it), then moved.
+            # Drawn on the CPU with the global generator, so torch.manual_seed controls it; then moved to the device.
             rates = torch.full((batch_size,), float(self.mean_recurrence))
             depths = torch.poisson(rates).long().clamp_min(1)
         return depths.to(device)
