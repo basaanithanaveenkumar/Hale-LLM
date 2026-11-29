@@ -1,0 +1,17 @@
+# fp8 run of the precision study (see base.yaml): bf16 autocast plus Transformer Engine FP8 linears,
+# the recipe of github.com/alint77/nanogpt-fp8 (DelayedScaling, HYBRID = E4M3 forward / E5M2 gradients).
+# Needs a CUDA GPU with compute capability >= 8.9 (Ada, Hopper, Blackwell); an A30 (8.0) cannot run it.
+# All widths here (768, 3072, head size 64) are multiples of 16, as the FP8 GEMMs require. See docs/low_precision.md.
+inherits: ./base.yaml
+
+train:
+  lean:
+    precision: fp8
+    low_precision:
+      recipe: delayed               # delayed | current | mxfp8
+      amax_history_len: 1024        # TE default
+      amax_compute_algo: max
+      exclude: ["*lm_head", "*router.*"]   # output head and MoE router stay in bf16 (DeepSeek-V3)
+
+experiment:
+  name: precision_fp8

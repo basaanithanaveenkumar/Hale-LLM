@@ -80,7 +80,7 @@ class ResumeCheckpoint:
                 f"this run is variant={variant} vocab={vocab_size}. Use --no-resume to start fresh."
             )
         # Step 2: weights, optimizer state and the fp16 loss scale.
-        model.load_state_dict(state["model_state_dict"])
+        precision.load_model_state(model, state["model_state_dict"])  # strict (FP8: see there)
         optimizer.load_state_dict(state["optimizer_state_dict"])
         precision.load_state_dict(state["scaler_state_dict"])
         # Step 3: random state, so dropout and router noise continue as if nothing had happened.

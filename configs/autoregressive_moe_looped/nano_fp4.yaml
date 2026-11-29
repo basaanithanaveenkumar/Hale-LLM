@@ -1,0 +1,23 @@
+# The looped MoE nano model (nano.yaml) trained in NVFP4 (docs/low_precision.md). Needs Transformer Engine
+# >= 2.8 and CUDA compute capability >= 10.0.
+#
+# NVFP4 keeps no scaling state between calls, so the recurrent blocks may run ~8 times per forward pass
+# (unlike the fp8 `delayed` recipe). FP4 GEMMs need widths that are multiples of 32: d_model 192 and expert
+# width 384 are, but nano.yaml's head size 48 is not, so this config uses 3 heads of 64 instead of 4 of 48
+# (otherwise every query/key/value projection would stay in bf16).
+inherits: ./nano_fp8.yaml
+
+model:
+  n_heads: 3                      # head size 192 / 3 = 64
+
+train:
+  lean:
+    precision: fp4
+    low_precision:
+      recipe: nvfp4
+      # NVIDIA's NVFP4 recipe keeps the last blocks in BF16 (arXiv 2509.25149). Here the coda (the 2 blocks
+      # after the loop, before the head), plus the head and the MoE router.
+      exclude: ["*lm_head", "*router.*", "backbone.coda.*"]
+
+experiment:
+  name: autoregressive_moe_looped_nano_fp4

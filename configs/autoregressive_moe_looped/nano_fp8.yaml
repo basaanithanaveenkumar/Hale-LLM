@@ -1,0 +1,17 @@
+# The looped MoE nano model (nano.yaml) trained in FP8 (docs/low_precision.md). Needs CUDA compute capability >= 8.9.
+#
+# The recipe is `current` (Float8CurrentScaling), not the reference's `delayed`: the recurrent blocks run about
+# 8 times per forward pass, and Transformer Engine documents that with DelayedScaling (reduce_amax) a module must
+# not run more than once inside one autocast region (the second call overwrites the first call's amax). The trainer
+# raises if `delayed` is used here. Widths: d_model 192, head size 48, expert width 384, all multiples of 16.
+inherits: ./nano.yaml
+device: cuda
+
+train:
+  lean:
+    precision: fp8
+    low_precision:
+      recipe: current
+
+experiment:
+  name: autoregressive_moe_looped_nano_fp8

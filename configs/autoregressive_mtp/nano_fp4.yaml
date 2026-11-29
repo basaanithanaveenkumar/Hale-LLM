@@ -1,0 +1,22 @@
+# DeepSeek-V3 style MTP on the nano MoE model (nano.yaml) trained in NVFP4 (docs/low_precision.md). Needs
+# Transformer Engine >= 2.8 and CUDA compute capability >= 10.0.
+#
+# FP4 GEMMs need widths that are multiples of 32: d_model 192 (MTP projection 384 -> 192) and expert width
+# 384 are, but nano.yaml's head size 48 is not, so this config uses 3 heads of 64 instead of 4 of 48.
+inherits: ./nano_fp8.yaml
+
+model:
+  n_heads: 3                      # head size 192 / 3 = 64
+
+train:
+  lean:
+    precision: fp4
+    low_precision:
+      recipe: nvfp4
+      # NVIDIA's NVFP4 recipe keeps the last blocks in BF16 (arXiv 2509.25149): here the last trunk block
+      # (1 of 8), plus the head and the MoE router. Add "mtp.depths.*.blocks.1.*" to also keep the last
+      # block of each MTP depth (it feeds the shared head too) in bf16.
+      exclude: ["*lm_head", "*router.*", "backbone.layers.7.*"]
+
+experiment:
+  name: mtp_moe_nano_fp4

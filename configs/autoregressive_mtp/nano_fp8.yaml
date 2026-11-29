@@ -1,0 +1,15 @@
+# DeepSeek-V3 style MTP on the nano MoE model (nano.yaml) trained in FP8 (docs/low_precision.md).
+# Needs CUDA compute capability >= 8.9. Every MTP depth has its own modules and the shared output head stays in
+# bf16, so each FP8 linear runs once per forward pass and the reference's DelayedScaling is safe.
+# Widths: d_model 192 (MTP projection 384 -> 192), head size 48, expert width 384, all multiples of 16.
+inherits: ./nano.yaml
+device: cuda
+
+train:
+  lean:
+    precision: fp8
+    low_precision:
+      recipe: delayed
+
+experiment:
+  name: mtp_moe_nano_fp8

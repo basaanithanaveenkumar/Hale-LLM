@@ -130,6 +130,21 @@ One decoder-only transformer. The blocks are pre-norm: `x + attention(norm(x))`,
 | `dion_rank` | int | `768` | Largest rank of the low-rank power iteration; capped at the smaller side of each matrix. Smaller is cheaper; `rank >= min(d_out, d_in)` is full rank, like Muon. |
 | `label_smoothing` | float | `0.1` | Smoothing when `loss_type: label_smoothing`. |
 
+### `train.lean.precision` and `train.lean.low_precision`
+
+| Key | Type | Default | How to use |
+|---|---|---|---|
+| `lean.precision` | `auto` \| `fp32` \| `bf16` \| `fp16` \| `fp8` \| `fp4` | `auto` | Forward-pass precision of the lean trainer ([training.md](training.md#mixed-precision)). `fp8` = bf16 autocast plus Transformer Engine FP8 linears (CUDA compute capability >= 8.9); `fp4` = the same with NVFP4 linears (>= 10.0, TE >= 2.8). Linux only, `train.trainer: lean` only. CLI `--precision`. |
+| `lean.low_precision.recipe` | `delayed` \| `current` \| `mxfp8` \| `nvfp4` \| `null` | `null` | Scaling recipe (a registry name); `null` = `delayed` for fp8, `nvfp4` for fp4, and a recipe of the other precision is an error. fp8: `delayed` = TE `DelayedScaling` (the nanogpt-fp8 reference); `current` = `Float8CurrentScaling`, required when a module runs several times per forward (the looped variant); `mxfp8` = `MXFP8BlockScaling`, sm 10.x only. fp4: `nvfp4` = `NVFP4BlockScaling`. |
+| `lean.low_precision.amax_history_len` | int | `1024` | `delayed` only: steps of amax history the scale is computed from. |
+| `lean.low_precision.amax_compute_algo` | `max` \| `most_recent` | `max` | `delayed` only: how the history becomes one amax. |
+| `lean.low_precision.exclude` | list of fnmatch patterns | `["*lm_head", "*router.*"]` | Full module names whose `nn.Linear` stays in bf16. Default: the output head and the MoE router (`gate`, `noise_gate`). Drop `"*lm_head"` to put a 16-divisible head in FP8. For fp4, also list the last blocks (e.g. `"backbone.layers.11.*"`), as NVIDIA's NVFP4 recipe keeps them in BF16. |
+| `lean.low_precision.disable_rht` | bool \| `null` | `null` | `nvfp4` only: turn off the random Hadamard transform on the wgrad inputs. `null` = off on compute capability 12.x, on elsewhere. |
+| `lean.low_precision.disable_stochastic_rounding` | bool \| `null` | `null` | `nvfp4` only: turn off stochastic rounding of the gradients. `null` = off on 12.x, on elsewhere. |
+| `lean.low_precision.disable_2d_quantization` | bool | `false` | `nvfp4` only: 1x16 weight scales instead of 16x16 blocks. |
+
+Only read when `precision` is `fp8` or `fp4`; see [low_precision.md](low_precision.md).
+
 **Schedule:** `epochs: 2000` and `steps: null` → 2000 epochs. `epochs: null` and `steps: 1000` → enough epochs to cover 1000 steps.
 
 ---
@@ -357,4 +372,4 @@ config is `configs/examples/dion_rope_rms.yaml`.
 | `torchtitan` | the multi-GPU `train.trainer: torchtitan` backend | BSD-3-Clause; imports `triton`, so it only loads on Linux/CUDA |
 | `transformer_engine[pytorch]` | FP8 / FP4 kernels | Apache-2.0; Linux only (marker `sys_platform == 'linux'`), built against CUDA, resolved from `https://pypi.nvidia.com/` |
 
-Nothing in the lean trainer imports `torchtitan` or `transformer_engine` yet; they are installed for the GPU backends.
+The lean trainer imports `transformer_engine` only for `train.lean.precision: fp8` or `fp4` ([low_precision.md](low_precision.md)); nothing imports `torchtitan` outside its backend.

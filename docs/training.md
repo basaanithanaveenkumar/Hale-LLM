@@ -138,7 +138,7 @@ trained it.
 ```yaml
 train:
   lean:
-    precision: auto     # auto | fp32 | bf16 | fp16
+    precision: auto     # auto | fp32 | bf16 | fp16 | fp8 | fp4
 ```
 
 | Value | What happens |
@@ -147,6 +147,8 @@ train:
 | `fp32` | No autocast. The slow reference |
 | `bf16` | Autocast to bfloat16. Same number range as fp32, so no loss scaling |
 | `fp16` | Autocast to float16 **with loss scaling**: the loss is scaled up so small gradients survive, gradients are unscaled before clipping, and a step with overflowing gradients is skipped and the scale halved |
+| `fp8` | bf16 autocast plus NVIDIA Transformer Engine FP8 linears (CUDA compute capability >= 8.9). Settings under `train.lean.low_precision`; see [low_precision.md](low_precision.md) |
+| `fp4` | bf16 autocast plus Transformer Engine NVFP4 linears (compute capability >= 10.0, TE >= 2.8); see [low_precision.md](low_precision.md#fp4-nvfp4) |
 
 Override per run: `hale-llm-train --config ... --precision fp16`. Implementation: `training/mixed_precision.py`.
 

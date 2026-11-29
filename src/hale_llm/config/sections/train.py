@@ -1,6 +1,6 @@
 from typing import Literal
 
-from pydantic import Field
+from pydantic import Field, model_validator
 
 from hale_llm.config.sections.common import StrictModel
 from hale_llm.config.sections.context_stage import ContextStageConfig
@@ -47,3 +47,13 @@ class TrainConfig(StrictModel):
     dion_mu: float = 0.95
     dion_rank: int = 768
 
+    @model_validator(mode="after")
+    def _fp8_needs_the_lean_trainer(self) -> "TrainConfig":
+        # FP8 / FP4 are wired into the lean trainer only; TorchTitan configures them in its recipe.
+        if self.lean.precision in ("fp8", "fp4") and self.trainer != "lean":
+            raise ValueError(
+                f"train.lean.precision: {self.lean.precision} is only supported by "
+                f"train.trainer: lean (got {self.trainer!r}); configure low precision in the "
+                "TorchTitan recipe instead"
+            )
+        return self

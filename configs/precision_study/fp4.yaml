@@ -1,0 +1,27 @@
+# fp4 run of the precision study (see base.yaml): bf16 autocast plus Transformer Engine NVFP4 linears
+# (NVFP4BlockScaling: E2M1 values, an E4M3 scale per 16 values, an fp32 scale per tensor; 2D weight
+# scales, random Hadamard transform on the wgrad inputs, stochastic rounding of the gradients).
+# Needs Transformer Engine >= 2.8 and a CUDA GPU with compute capability >= 10.0 (B200 / GB200 / B300;
+# TE lists NVFP4 training for 10.0 and 10.3). On 12.x (RTX 50, RTX Pro 6000) the Hadamard transform
+# and stochastic rounding default to off. See docs/low_precision.md.
+#
+# Widths (768, 3072, head size 64) are multiples of 32, as the FP4 GEMMs need; token rows are padded
+# to 128 by the trainer.
+inherits: ./base.yaml
+
+train:
+  lean:
+    precision: fp4
+    low_precision:
+      recipe: nvfp4
+      # NVIDIA's NVFP4 pretraining recipe (arXiv 2509.25149) keeps a few sensitive linears in BF16,
+      # most of them at the end of the network (fewer than ~15%; the 12B run kept the first 2 and
+      # last 8 of 62 blocks, 16%). Here: the output head, the MoE router, and the last 2 of the 12
+      # blocks (16.7%).
+      exclude: ["*lm_head", "*router.*", "backbone.layers.10.*", "backbone.layers.11.*"]
+      # disable_rht: null                 # null = automatic (off on compute capability 12.x)
+      # disable_stochastic_rounding: null # null = automatic (off on compute capability 12.x)
+      # disable_2d_quantization: false
+
+experiment:
+  name: precision_fp4

@@ -34,6 +34,12 @@ class TorchTitanBackend(TrainerBackend):
     """
 
     def validate(self, cfg: RunConfig) -> None:
+        # TrainConfig's own check does not see a `--trainer torchtitan` from the command line.
+        if cfg.train.lean.precision in ("fp8", "fp4"):
+            raise ValueError(
+                f"train.lean.precision: {cfg.train.lean.precision} is only supported by the lean "
+                "trainer; configure low precision in the TorchTitan recipe instead"
+            )
         if not torch.cuda.is_available():
             raise TorchTitanUnavailableError(
                 "train.trainer=torchtitan needs NVIDIA GPUs (torch.cuda.is_available() is False). "

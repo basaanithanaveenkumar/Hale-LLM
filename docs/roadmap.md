@@ -178,13 +178,13 @@ DeepSeek-V3 used a step schedule: λ is 0.3 for the first 10T training tokens an
 
 
 - [ ] add the dion optimizer
-- [ ] add the transformer engine library for (lean to use the https://github.com/alint77/nanogpt-fp8/blob/master/train_2.py)
+- [x] add the transformer engine library for (lean to use the https://github.com/alint77/nanogpt-fp8/blob/master/train_2.py) (docs/low_precision.md; not yet run on a GPU)
 
 
 
 
 - [ ] Looped transformers
-- [ ] Fp4 training
+- [ ] Fp4 training (NVFP4 path implemented in the lean trainer, `precision: fp4`: docs/low_precision.md#fp4-nvfp4; not yet run on a Blackwell GPU)
 - [ ] add the MHC and predecisor varient and check
 - [ ] activation function 
 - [ ] add the MTP  meta varient 

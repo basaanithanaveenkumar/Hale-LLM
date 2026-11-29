@@ -39,7 +39,7 @@ def main() -> None:
     p.add_argument(
         "--precision",
         default=None,
-        choices=["auto", "fp32", "bf16", "fp16"],
+        choices=["auto", "fp32", "bf16", "fp16", "fp8", "fp4"],
         help="Mixed precision for the lean trainer. Overrides train.lean.precision",
     )
     p.add_argument(
