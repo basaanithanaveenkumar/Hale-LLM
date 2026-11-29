@@ -171,7 +171,7 @@ class TRMBackbone(nn.Module):
         The code never halts at evaluation ("always use max steps ... for batching purposes"), so this runs
         ``supervision_steps`` (default ``trm_eval_supervision_steps``) full steps and reads the last answer.
         """
-        steps = supervision_steps or self.eval_supervision_steps
+        steps = self.eval_supervision_steps if supervision_steps is None else supervision_steps
         if steps < 1:
             raise ValueError(f"supervision_steps={steps} must be at least 1")
         mask_args = self.mask_args(token_ids, attention_mask, document_ids)
