@@ -13,6 +13,14 @@ class ModelConfig(StrictModel):
     d_ff: int = 512
     dropout: float = 0.0
     max_length: int = 64
+    # Activation checkpointing: recompute a block's activations in the backward pass instead of storing them. Saves
+    # activation memory (more batch or longer context) for roughly 30% more compute. Training only; no effect on results.
+    activation_checkpointing: bool = False
+    # Checkpoint every n-th block (1 = all, 2 = every other). A larger n keeps more memory but recomputes less.
+    activation_checkpointing_every_n: int = 1
+    # Restore the random state in the recompute so dropout / router noise repeat exactly. Turn off only to save a
+    # little time when the model has no dropout and a deterministic router.
+    activation_checkpointing_preserve_rng: bool = True
     # Share the token embedding with the output head (saves vocab_size * d_model parameters).
     tie_embeddings: bool = True
 
@@ -116,6 +124,10 @@ class ModelConfig(StrictModel):
     def _check_shapes(self) -> "ModelConfig":
         if self.d_model % self.n_heads != 0:
             raise ValueError(f"d_model={self.d_model} must be divisible by n_heads={self.n_heads}")
+        if self.activation_checkpointing_every_n < 1:
+            raise ValueError(
+                f"activation_checkpointing_every_n={self.activation_checkpointing_every_n} must be at least 1"
+            )
         if self.moe_top_k > self.moe_num_experts:
             raise ValueError(
                 f"moe_top_k={self.moe_top_k} cannot exceed moe_num_experts={self.moe_num_experts}"
