@@ -182,7 +182,9 @@ DeepSeek-V3 used a step schedule: λ is 0.3 for the first 10T training tokens an
 
 
 
+- [ ] If your top priority is training stability with theoretical backing, go with Parcae or Attractor Models. Parcae gives you explicit stability conditions derived from dynamical systems, while Attractor Models sidestep BPTT instability via implicit fixed-point solving.
 
+If you are working with Mixture-of-Experts and want to loop many times, LOOM is purpose-built to prevent variance explosion and expert collapse.
 - [ ] Looped transformers
 - [ ] Fp4 training
 - [ ] add the MHC and predecisor varient and check

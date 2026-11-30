@@ -20,10 +20,6 @@ dependencies = [
     "transformers>=5.13.1",
     # Dion optimizer (train.optimizer_type: dion); MIT, installed from Microsoft's repository.
     "dion @ git+https://github.com/microsoft/dion.git",
-    # Multi-GPU training backend (train.backend: torchtitan).
-    "torchtitan",
-    # FP8 / FP4 kernels. Linux only: there are no macOS builds, and it compiles against CUDA.
-    "transformer_engine[pytorch]; sys_platform == 'linux'",
 ]
 
 [project.optional-dependencies]

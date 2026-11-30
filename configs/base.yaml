@@ -1,27 +1,30 @@
 model:
-  d_model: 384
-  n_heads: 8
-  n_layers: 16
-  d_ff: 1536
+  d_model: 1024              # Llama 3.2 1B uses 2048[reference:4]
+  n_heads: 16                  # 32 attention heads with GQA (num_kv_heads=8)[reference:5]
+  n_layers: 12                 # 12 transformer blocks[reference:6]
+  d_ff: 2048                   # feed-forward intermediate size[reference:7]
   dropout: 0.1
   ffn_type: mlp
-  ffn_activation: gelu      # gelu | relu | silu | swiglu | geglu | reglu
-  moe_num_experts: 4
+  ffn_activation: silu      # gelu | relu | silu | swiglu | geglu | reglu
+  # ----- MoE (optional; set moe_num_experts=1 for a dense model) -----
+  moe_num_experts: 6           # if using MoE, 8 experts is a reasonable 1B-scale choice
   moe_top_k: 2
   moe_num_shared: 1
   moe_router: noisy_topk
   moe_activation: swiglu
   moe_aux_loss_coef: 0.01
+
+  # ----- positional / normalization -----
   pos_encoding: rope
   norm_type: layer
 train:
-  epochs: 2000
+  epochs: 7
   steps: null
-  lr: 0.0003
-  batch_size: 32
+  lr: 3.0e-4                  # AdamW learning rate; 3e-4 is a common starting point for 1B models
+  batch_size: 4           # larger batch size for stability at 1B scale
   weight_decay: 0.1
   log_every: 100
-  grad_clip: 1.0
+  grad_clip: 1.0              # Smol playbook uses clip_grad 1.0
   seed: 0
   checkpoint_path: data/checkpoints/last.pt
   checkpoint_every_epoch: true
@@ -29,6 +32,8 @@ train:
   loss_type: ce
   focal_gamma: 2.0
   focal_alpha: 1.0
+
+# ----- data (increased context window) -----
 data:
   source: huggingface
   dataset: roneneldan/TinyStories
@@ -38,11 +43,13 @@ data:
   text_field: text
   cache_dir: null
   tokenizer_name: gpt2
-  context_window: 128   # tokens per training example = model context length
-  train_size: 100000
+  context_window: 2048        # 128 is too short for 1B-scale training; 2048 matches Llama/SmolLM
+  train_size: 100000          # consider scaling up substantially for a true 1B run
   val_size: 1000
   overfit_text: null
   n_overfit_copies: 64
+
+# ----- tokenizer (vocab size scaled) -----
 tokenizer:
   # One tokenizer for every run that inherits this file: trained on the first run, reused after.
   # Each run folder also keeps a copy. Use another path (or delete this folder) to change it.
@@ -53,6 +60,8 @@ tokenizer:
   vocab_policy: by_model_size
   transition_fraction: 0.8
   stage2_max_tokens: 2000000
+
+# ----- sampling / eval / logging (unchanged or minor) -----
 sample:
   max_new_tokens: 64
   temperature: 1.0
