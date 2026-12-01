@@ -37,6 +37,7 @@ hale-llm-eval = "hale_llm.cli.eval:main"
 hale-llm-tokenizer-ablation = "hale_llm.cli.tokenizer_ablation:main"
 hale-llm-infer = "hale_llm.cli.inference:main"
 hale-llm-chat = "hale_llm.cli.chat:main"
+hale-llm-speculative-bench = "hale_llm.cli.speculative_bench:main"
 hale-llm-cloud = "hale_llm.cli.cloud:main"
 
 # Allow the direct git reference to dion above.
