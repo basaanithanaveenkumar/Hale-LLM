@@ -19,6 +19,7 @@ from loguru import logger
 from hale_llm.evaluation.speculative import (
     DEFAULT_PROMPTS,
     CheckpointFinder,
+    ReportAggregator,
     ReportWriter,
     RunSessionOpener,
     SpeculativeEvaluation,
@@ -33,6 +34,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--runs", nargs="*", default=None, help="Only these runs, e.g. deepseek_d1 offset_d4_sum")
     parser.add_argument("--prompt-file", default=None, help="Text file with one prompt per line")
     parser.add_argument("--draft-tokens", type=int, nargs="+", default=[1, 2, 3, 4], help="Draft counts to try")
+    parser.add_argument("--repeats", type=int, default=1, help="Repeat the whole evaluation and report mean ± std")
     parser.add_argument("--max-new-tokens", type=int, default=64)
     parser.add_argument("--temperature", type=float, default=0.0, help="0 = greedy, where the text must equal plain decoding")
     parser.add_argument("--device", default=None, help="cpu | mps | cuda (default: best available)")
@@ -62,15 +64,27 @@ def main(argv: list[str] | None = None) -> None:
             args.max_new_tokens,
             args.temperature,
         )
-        reports = evaluation.run(checkpoints)
+        if args.repeats < 1:
+            raise ValueError(f"--repeats must be at least 1, got {args.repeats}")
         settings = {
             "device": evaluation.opener.device,
             "prompts": len(evaluation.prompts),
             "max_new_tokens": args.max_new_tokens,
             "temperature": args.temperature,
+            "repeats": args.repeats,
         }
-        ReportWriter(args.out_dir).write(reports, settings)
-        print((Path(args.out_dir) / "report.md").read_text(encoding="utf-8"))
+        repeats = []
+        for repeat in range(args.repeats):
+            logger.info("repeat {} of {}", repeat + 1, args.repeats)
+            reports = evaluation.run(checkpoints)
+            repeats.append(reports)
+            # Each repeat is saved as soon as it ends, so a long evaluation leaves results behind.
+            folder = Path(args.out_dir) / f"repeat_{repeat + 1}" if args.repeats > 1 else Path(args.out_dir)
+            ReportWriter(folder).write(reports, settings)
+        if args.repeats > 1:
+            ReportAggregator(repeats).write(args.out_dir, settings)
+        summary = "aggregate.md" if args.repeats > 1 else "report.md"
+        print((Path(args.out_dir) / summary).read_text(encoding="utf-8"))
     except (FileNotFoundError, ValueError) as err:
         logger.error("{}", err)
         sys.exit(f"hale-llm-speculative-bench: {err}")

@@ -166,3 +166,38 @@ def test_report_files_list_every_run_and_the_failures(tiny_tokenizer, tmp_path):
     data = json.loads((tmp_path / "out" / "results.json").read_text())
     assert [r["checkpoint"]["name"] for r in data["runs"]] == ["good", "broken"]
     assert data["runs"][1]["error"] and data["settings"] == {"device": "cpu"}
+
+
+# ----- repeats -----
+def _report(name, plain_tps, spec_tps, accepted):
+    plain = DecodeSummary.from_measurements("plain", [DecodeMeasurement("a", int(plain_tps), 1.0)])
+    spec = DecodeSummary.from_measurements(
+        "draft=1", [DecodeMeasurement("a", int(spec_tps), 1.0, rounds=10, drafts_proposed=10, drafts_accepted=accepted)], ["a"]
+    )
+    return RunReport(RunCheckpoint(name, "p", 3.0), mtp_depth=1, plain=plain, speculative=[spec])
+
+
+def test_aggregator_reports_mean_and_spread_over_repeats(tmp_path):
+    from hale_llm.evaluation.speculative import ReportAggregator
+
+    repeats = [[_report("m", 6, 12, 6)], [_report("m", 8, 12, 8)], [_report("m", 7, 14, 7)]]
+    rows = ReportAggregator(repeats).rows()
+    plain, spec = rows
+    assert plain["mode"] == "plain" and plain["tokens_per_second"][0] == pytest.approx(7.0)
+    assert spec["acceptance_rate"][0] == pytest.approx(0.7) and spec["acceptance_rate"][1] == pytest.approx(0.1)
+    assert spec["speedup_vs_plain"][0] == pytest.approx((2 + 1.5 + 2) / 3)
+    assert spec["same_text_as_plain"] == 3 and spec["prompts_total"] == 3
+    ReportAggregator(repeats).write(tmp_path, {"repeats": 3})
+    assert "mean ± std over 3 repeats" in (tmp_path / "aggregate.md").read_text()
+    assert json.loads((tmp_path / "aggregate.json").read_text())["settings"] == {"repeats": 3}
+
+
+def test_aggregator_skips_runs_that_failed_in_any_repeat_and_rejects_uneven_repeats():
+    from hale_llm.evaluation.speculative import ReportAggregator
+
+    failed = RunReport(RunCheckpoint("m", "p", 3.0), error="RuntimeError: bad")
+    assert ReportAggregator([[_report("m", 6, 12, 6)], [failed]]).rows() == []
+    with pytest.raises(ValueError):
+        ReportAggregator([[_report("m", 6, 12, 6)], []])
+    with pytest.raises(ValueError):
+        ReportAggregator([])
