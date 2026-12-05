@@ -11,6 +11,7 @@ from hale_llm.runtime import format_model_summary
 def test_registry_has_all_variants():
     assert set(MODELS) == {
         "autoregressive", "autoregressive_moe", "autoregressive_mtp", "autoregressive_moe_mtp", "autoregressive_moe_looped",
+        "autoregressive_hybrid",
     }
 
 

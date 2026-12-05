@@ -1,0 +1,9 @@
+# Ablation: add the two branch updates, no fusion parameters.
+inherits: nano.yaml
+
+model:
+  hybrid:
+    fusion: sum
+
+experiment:
+  name: autoregressive_hybrid_fusion_sum

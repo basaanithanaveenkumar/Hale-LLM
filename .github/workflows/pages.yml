@@ -1,16 +1,11 @@
 name: Project page
 
-# Builds the technical report (technical_report/main.tex) and publishes it together with
-# the project page in project-page/ to GitHub Pages.
-# One-time setup: Settings -> Pages -> Build and deployment -> Source: "GitHub Actions".
-
+# Publishes project-page/ to GitHub Pages (repository setting: Pages source "GitHub Actions").
 on:
   push:
-    branches: [masked_diffusion_llm]
+    branches: [feature/looped_layer, masked_diffusion_llm]
     paths:
-      - "technical_report/**"
       - "project-page/**"
-      - "assets/**"
       - ".github/workflows/pages.yml"
   workflow_dispatch:
 
@@ -24,31 +19,20 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  build:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - name: Compile technical report
-        uses: xu-cheng/latex-action@v3
-        with:
-          root_file: main.tex
-          working_directory: technical_report
-      - name: Assemble site
-        run: |
-          mkdir -p _site
-          cp -r project-page/. _site/
-          cp technical_report/main.pdf _site/technical_report.pdf
-          mkdir -p _site/static
-          cp assets/block_diffusion_step4900.gif _site/static/
-      - uses: actions/upload-pages-artifact@v3
-        with:
-          path: _site
   deploy:
-    needs: build
     runs-on: ubuntu-latest
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
+      - uses: actions/checkout@v4
+      - name: Assemble site
+        run: |
+          mkdir -p _site
+          cp -r project-page/. _site/
+          rm _site/README.md
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
       - id: deployment
         uses: actions/deploy-pages@v4

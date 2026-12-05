@@ -1,8 +1,9 @@
 from typing import Literal
 
-from pydantic import model_validator
+from pydantic import Field, model_validator
 
 from hale_llm.config.sections.common import StrictModel
+from hale_llm.config.sections.hybrid import HybridConfig
 
 
 class ModelConfig(StrictModel):
@@ -72,6 +73,9 @@ class ModelConfig(StrictModel):
     loop_decay_init: float = 0.5  # initial A_bar (the state's decay per loop), in (0, 1); the paper does not give one
     loop_state_std: float | None = None  # std of the random initial state h_0; None = sqrt(2 / (5 d_model)) ("like-init")
     loop_state_seed: int = 0  # seed of the fixed initial state used at evaluation
+
+    # Parallel MoE + looped branches on alternate middle layers (variant `autoregressive_hybrid`).
+    hybrid: HybridConfig = Field(default_factory=HybridConfig)
 
     # Offset-conditioned MTP (off by default = the DeepSeek-V3 depths above). With it on, ONE MTP module replaces the `mtp_depth`
     # chained depths, and every training step each sequence gets an offset n in 1..mtp_depth (so `mtp_depth` is the number

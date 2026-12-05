@@ -1,0 +1,22 @@
+# Small side-by-side study (docs/hybrid_transformer.md): the same data, tokenizer, window, batch and steps for every model.
+inherits: ../autoregressive_moe/nano.yaml
+
+model:
+  activation_checkpointing: false   # MoE + checkpointing fails on MPS; off for all four models
+
+train:
+  epochs: null
+  steps: 600
+  batch_size: 32
+  log_every: 50
+  resume: false
+  lean:
+    eval_every: 200
+    eval_batches: 20
+data:
+  context_window: 256
+  train_size: 20000
+  val_size: 500
+
+experiment:
+  name: hybrid_study_moe

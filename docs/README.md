@@ -10,7 +10,8 @@
 - [Context length](context_length.md): 4k pretrain, 32k extension, YaRN
 - [Usage](usage.md): CLI recap, chat and inference
 - [Looped transformers](looped_transformers.md): why re-running layers works and how to keep it stable
+- [Hybrid transformer](hybrid_transformer.md): MoE and looped blocks in parallel on alternate middle layers
 - [Roadmap and notes](roadmap.md): TODO checklist, research notes, baselines
 
-Also: the [technical report](../technical_report/main.tex) and the [project page](../project-page/index.html)
-(both still describe the earlier multi-paradigm version of this repo and are being rewritten).
+Also: the [project page](../project-page/index.html), and the [technical report](../technical_report/main.tex)
+(which still describes the earlier multi-paradigm version of this repo and is being rewritten).

@@ -8,7 +8,7 @@ description: Update and rebuild this repository's public-facing material — the
 | Material | Location | Source of truth |
 |---|---|---|
 | technical report | `technical_report/main.tex`, `technical_report/references.bib` | code + recorded experiments |
-| Project page | `project-page/index.html` | mirrors the technical report abstract, diagrams and BibTeX |
+| Project page | `project-page/index.html` | docs and recorded experiments (HALE-WAM page style) |
 | Docs | `docs/*.md` | code |
 | Architecture diagrams | `docs/architecture.md` (Mermaid) | code |
 | Blog | `docs/blog/*.md` | narrative version of the technical report |
@@ -20,8 +20,6 @@ description: Update and rebuild this repository's public-facing material — the
   `% TODO` comment.
 - When the architecture changes, update in this order: code → `docs/architecture.md`
   → technical report method section and figure → project page diagram → blog if the story changed.
-- Keep the Mermaid source identical between `docs/architecture.md` and
-  `project-page/index.html` (the page renders the same diagrams with mermaid@11).
 - Mermaid labels containing brackets, parentheses or `<tokens>` must be quoted:
   `A["&lt;image&gt; tokens (196)"]`.
 
@@ -39,9 +37,8 @@ run BibTeX reliably, so include the `.bbl`). `latexmk -c` cleans aux files.
 `project-page/` is static HTML (no build step). Preview with
 `python -m http.server -d project-page 8000`.
 
-`.github/workflows/pages.yml` compiles the technical report and publishes `project-page/` plus
-`technical_report.pdf` to GitHub Pages on every push to `masked_diffusion_llm` that touches `technical_report/` or
-`project-page/`. One-time setup: *Settings → Pages → Source: GitHub Actions*.
+`.github/workflows/pages.yml` publishes `project-page/` to GitHub Pages on every push to `feature/looped_layer` or
+`masked_diffusion_llm` that touches it. One-time setup: *Settings → Pages → Source: GitHub Actions*.
 The page is then served at `https://basaanithanaveenkumar.github.io/Hale-LLM/`.
 
 ## Blog

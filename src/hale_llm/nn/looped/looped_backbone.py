@@ -13,6 +13,7 @@ from hale_llm.nn.blocks import build_blocks
 from hale_llm.nn.blocks.residual_init import init_linear_and_embedding, scale_residual_outputs
 from hale_llm.nn.looped.recurrence_sampler import RecurrenceSampler
 from hale_llm.nn.looped.stable_injection import StableInjection
+from hale_llm.nn.looped.truncated_loop import TruncatedLoop
 from hale_llm.nn.moe import auxiliary_loss
 from hale_llm.nn.norm import build_norm
 from hale_llm.nn.positional import build_positional_encoding
@@ -220,50 +221,14 @@ class LoopedBackbone(nn.Module):
         return hidden
 
     def _run_loops(self, state, prelude_output, depths: torch.Tensor, mask_args):
-        """Run the loops (Algorithm 2 of the paper). Returns ``(final_state, balance_loss_of_the_recurrent_blocks)``.
-
-        Every sequence ``i`` wants its own number of loops ``T_i``, but a batch is one tensor. So all sequences
-        run for ``T_max = max(T_i)`` rounds, and a sequence that needs fewer simply waits at the start:
-        it skips the first ``wait_i = T_max - T_i`` rounds with its state still at ``h_0``. That way every
-        sequence finishes in the same round, and the rounds with a gradient are the *last* loops of every sequence.
-
-        For round ``t = 0 .. T_max - 1``::
-
-            t <  wait_i                    this sequence has not started: keep h_0
-            wait_i <= t < grad_from        update the state, but without a gradient
-            t >= grad_from                 update the state, with a gradient   (grad_from = T_max - mu_bwd)
-
-        Example: ``T = [3, 5]``, ``mu_bwd = 2``. ``T_max = 5`` so ``wait = [2, 0]`` and ``grad_from = 3``.
-        Sequence 0 sits out rounds 0-1, loops in rounds 2-4 (gradient in 3-4). Sequence 1 loops in rounds 0-4
-        (gradient in 3-4).
-
-        The MoE balance loss: each run of a recurrent MoE layer overwrites the layer's ``aux_loss``, so we read it
-        after every round that has a gradient and return the mean over those rounds (``None`` if there is no MoE
-        layer, or when not training).
-        """
-        t_max = int(depths.max())
-        wait = t_max - depths  # [B]
-        # Truncated backprop is a training thing; in evaluation we leave the caller's grad mode alone.
-        grad_from = t_max - self.sampler.mean_backprop if self.training else 0
-        some_sit_out = bool((wait > 0).any())  # False when all depths are equal, then no masking is needed
-        balance_per_round: list[torch.Tensor] = []
-
-        for t in range(t_max):
-            if t < grad_from:
-                with torch.no_grad():  # early loops only move the state forward
-                    new_state = self._recurrent_step(state, prelude_output, mask_args)  # [B, S, D]
-            else:
-                new_state = self._recurrent_step(state, prelude_output, mask_args)  # [B, S, D]
-                if self.training:
-                    balance_per_round.append(auxiliary_loss(self.recurrent))
-
-            if some_sit_out:
-                started = (t >= wait)[:, None, None]  # [B, 1, 1]
-                new_state = torch.where(started, new_state, state)  # sequences that have not started keep h_0
-            state = new_state
-
-        balance = torch.stack(balance_per_round).mean() if balance_per_round else None
-        return state, balance
+        """Run the loops (see :class:`TruncatedLoop`). Returns ``(final_state, balance_loss_of_the_recurrent_blocks)``."""
+        return TruncatedLoop(self.sampler.mean_backprop).run(
+            lambda current: self._recurrent_step(current, prelude_output, mask_args),
+            state,
+            depths,
+            self.training,
+            lambda: auxiliary_loss(self.recurrent),
+        )
 
     def _collect_balance_loss(self, recurrent_balance: torch.Tensor | None) -> torch.Tensor:
         """Expert load-balancing loss of the whole model for the current training step.

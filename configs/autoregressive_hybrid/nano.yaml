@@ -1,0 +1,43 @@
+# Hybrid transformer (docs/hybrid_transformer.md): on alternate middle layers an MoE block and a looped block run in
+# parallel and their updates are fused; every other layer is a single dense block.
+# With 8 layers the plan is SSPSPSSS: layers 3 and 5 are parallel.
+inherits: ../autoregressive/nano.yaml
+variant: autoregressive_hybrid
+
+model:
+  ffn_type: mlp                 # the single layers
+  moe_aux_loss_coef: 0.01
+  # Off at nano scale: it is not needed here, and with MoE layers on MPS the recompute picks different experts and fails.
+  activation_checkpointing: false
+  hybrid:
+    # ----- which layers are parallel (numbered from 1) -----
+    edge_layers: 2              # single layers kept at each end (null = max(1, n_layers // 4))
+    parity: odd                 # odd | even | all middle layers
+    # parallel_layers: [3, 5]   # or list them explicitly
+    fusion: gated               # sum | gated | concat
+    # ----- MoE branch -----
+    moe_num_experts: 4          # routed experts
+    moe_top_k: 2
+    moe_num_shared: 1
+    moe_hidden_dim: 384         # width of each expert
+    moe_router: noisy_topk
+    # ----- looped branch -----
+    loop_blocks: 1              # distinct blocks inside the loop
+    loop_ffn_type: mlp          # mlp | moe
+    loop_d_ff: 384
+    loop_mean_recurrence: 4     # mu_rec: training depth ~ Poisson(4)
+    loop_mean_backprop: 2       # mu_bwd: only the last loops get a gradient
+    loop_sampling: poisson      # poisson | fixed
+    loop_eval_recurrence: null  # loops at validation / generation (null = mu_rec)
+    loop_decay_init: 0.5        # starting A_bar of the stable injection
+
+# Nano scale: a window and batch that fit on a laptop (the parent's 2048-token window does not).
+train:
+  batch_size: 32
+data:
+  context_window: 256
+
+experiment:
+  enabled: true
+  root: data/experiments
+  name: autoregressive_hybrid_nano

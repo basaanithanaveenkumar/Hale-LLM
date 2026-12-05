@@ -81,7 +81,9 @@ flowchart LR
 |---|---|
 | `nn/attention`, `nn/blocks`, `nn/moe`, `nn/backbones` | Heads, blocks, experts and routers, the backbone |
 | `nn/positional`, `nn/norm` | RoPE (with scaling) and learned positions; LayerNorm and RMSNorm |
+| `nn/looped`, `nn/hybrid` | The looped (Parcae) units; parallel MoE + looped layers and their fusions ([hybrid](hybrid_transformer.md)) |
 | `models/models_autoregressive` | The two variants: model, loss, sampler, collate |
+| `models/models_hybrid` | `autoregressive_hybrid`: model, loss, sampler |
 | `registry` | `NamedRegistry`, `VariantRegistry`, and the model / loss / sampler / metric decorators |
 | `runtime` | `CheckpointStore`, tensor helpers, the parameter summary |
 | `optim` | `adam`, `adamw` (LLM recipe), `sgd`, `muon`, `dion` |

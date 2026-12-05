@@ -1,0 +1,9 @@
+# Ablation: every middle layer is parallel (SSPPPPSS with 8 layers).
+inherits: nano.yaml
+
+model:
+  hybrid:
+    parity: all
+
+experiment:
+  name: autoregressive_hybrid_dense_parallel

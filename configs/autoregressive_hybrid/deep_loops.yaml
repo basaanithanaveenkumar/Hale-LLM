@@ -1,0 +1,10 @@
+# Ablation: twice the loops in the looped branch (more compute, same parameters).
+inherits: nano.yaml
+
+model:
+  hybrid:
+    loop_mean_recurrence: 8
+    loop_mean_backprop: 4
+
+experiment:
+  name: autoregressive_hybrid_deep_loops

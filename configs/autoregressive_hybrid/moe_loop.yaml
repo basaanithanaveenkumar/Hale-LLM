@@ -1,0 +1,9 @@
+# Ablation: mixture of experts inside the looped branch too.
+inherits: nano.yaml
+
+model:
+  hybrid:
+    loop_ffn_type: moe
+
+experiment:
+  name: autoregressive_hybrid_moe_loop

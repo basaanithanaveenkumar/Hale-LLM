@@ -1,0 +1,9 @@
+# Ablation: concatenate the branch updates and project back to d_model.
+inherits: nano.yaml
+
+model:
+  hybrid:
+    fusion: concat
+
+experiment:
+  name: autoregressive_hybrid_fusion_concat
